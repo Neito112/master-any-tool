@@ -62,12 +62,12 @@ quyết cổng của skill này bị trả lại.
    quan sát trạng thái, quyết định chuyên môn của lĩnh vực, thực thi công
    cụ, kiểm chứng, lỗi/fallback, episode. Lĩnh vực tự thêm gốc chuyên môn.
 4. **Khởi tạo và kiểm mạng bằng tool.**
-   `scripts/learn.py init --topic <chủ đề> --team <đội> --tool <công cụ> --out <thư mục>`
+   `master-any-tool init --topic <chủ đề> --team <đội> --tool <công cụ> --out <thư mục>`
    rồi điền `network.json` từ nguồn đã đọc.
-   `scripts/learn.py check --network <network.json>` — thiếu nguồn, tiêu
+   `master-any-tool check --network <network.json>` — thiếu nguồn, tiêu
    chí, verifier, fallback hoặc việc thật đầu tiên là BLOCK (exit 2).
 5. **Chạy mạng trên việc thật đầu tiên.** Dùng
-   `scripts/learn.py plan --network <network.json> --request "<yêu cầu>"`
+   `master-any-tool plan --network <network.json> --request "<yêu cầu>"`
    lấy đường tracker phải đi, thực thi bằng công cụ thật, verifier từng
    bước bằng mắt/tai/tay trên bản thật như Tiến sẽ xem, so cạnh gốc/mẫu.
    Chưa qua việc thật thì chưa báo đã học.
@@ -82,7 +82,7 @@ quyết cổng của skill này bị trả lại.
 
 - [ ] Nguồn dạy kiến thức thật đã đọc, gắn từng tracker
 - [ ] Mọi tracker có tiêu chí đo được, action then/else, verifier, fallback
-- [ ] `learn.py check` PASS
+- [ ] `master-any-tool check` PASS
 - [ ] Đã chạy mạng trên một việc thật, verifier bằng bản thật
 - [ ] Episode/lỗi/đường cấm đã ghi ghi chú chuẩn, brain search gọi lại được
 - [ ] Brief việc sau thuộc lĩnh vực này kèm mạng + skill này mặc định
@@ -104,3 +104,10 @@ Mượn ba cơ chế, đổi mục đích:
   đã chạy việc thật / đã proof nhiều lần), nhìn ra vùng yếu của mạng.
 Quiz của repo thành verifier lý thuyết khi chưa có việc thật; nhưng
 verifier cuối vẫn là bằng chứng trên sản phẩm thật, không phải trả lời đúng.
+
+## Công nghệ
+
+Tool viết bằng Rust (Cargo, clap, serde), không Python. Luật chung của
+Tiến 13/12/2026: Rust được thì Rust hết; chỉ khi bị ép Python bởi thư
+viện/hệ sinh thái mới phối hợp, Rust giữ lõi quyết định/kiểm chứng,
+Python chỉ làm cầu nối mỏng tới thư viện đó.

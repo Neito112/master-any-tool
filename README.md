@@ -32,16 +32,16 @@ action executor and its verifier change.
 
 ```bash
 # Scaffold a network for a topic + tool
-python3 scripts/learn.py init --topic "material surfaces" --team design \
+master-any-tool init --topic "material surfaces" --team design \
   --tool "image generation + compositing" --out ./my-network
 
 # Fill network.json from real teaching sources, then validate.
 # Missing sources, criteria, verifiers, fallbacks, or a first real
 # task with evidence => BLOCK (exit 2).
-python3 scripts/learn.py check --network ./my-network/network.json
+master-any-tool check --network ./my-network/network.json
 
 # Get the tracker path for a concrete request
-python3 scripts/learn.py plan --network ./my-network/network.json \
+master-any-tool plan --network ./my-network/network.json \
   --request "make a leather surface with the approved logo"
 ```
 
@@ -52,3 +52,13 @@ tracker network yet.
 ## License
 
 MIT
+
+## Build
+
+```bash
+cargo build --release
+./target/release/master-any-tool check --network tests/be-mat/network.json
+```
+
+Written in Rust. Python is only used where an ecosystem forces it, as a
+thin bridge; the reasoning and verification core stays Rust.
