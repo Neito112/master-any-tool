@@ -1,0 +1,134 @@
+{
+  "topic": "bề mặt chất liệu NDesign",
+  "team": "ndesign",
+  "tool": "tạo ảnh + ghép logo chuẩn",
+  "sources": [
+    "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+    "neito-thuong-hieu chuẩn khóa logo"
+  ],
+  "trackers": [
+    {
+      "id": "goal_context",
+      "question": "Mục tiêu và ngữ cảnh dùng thật là gì?",
+      "criteria": "Ảnh bề mặt trong mục Ứng dụng, xem trên page desktop+điện thoại",
+      "action_then": "Giữ khung đầy, logo đọc rõ ở cỡ thẻ",
+      "action_else": "Thu hẹp yêu cầu, hỏi Tiến nếu mơ hồ",
+      "verifier": "Mở bản xem trước đúng cỡ thẻ",
+      "fallback": "Bỏ khung cắt mẩu, tạo ảnh đầy khung",
+      "next": "source_standard",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    },
+    {
+      "id": "source_standard",
+      "question": "Nguồn/chuẩn khóa nào chi phối việc này?",
+      "criteria": "Logo chuẩn đã duyệt, bề mặt không cần cọ, cùng màu chất liệu không đỏ",
+      "action_then": "Dùng file logo khóa làm hình duy nhất",
+      "action_else": "Dừng, tra ghi chú thương hiệu",
+      "verifier": "So cạnh logo gốc cùng cỡ",
+      "fallback": "Cấm sinh tự do logo, chuyển ghép logo chuẩn",
+      "next": "observe_state",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    },
+    {
+      "id": "observe_state",
+      "question": "Trạng thái thật hiện tại quan sát được là gì?",
+      "criteria": "Chất liệu trống, vân phẳng lặng, không vật thừa",
+      "action_then": "Ghép logo lên chất liệu trống",
+      "action_else": "Sinh lại nền chất liệu trống",
+      "verifier": "Mở ảnh nền xem vân và vật thừa",
+      "fallback": "Cấm nền vân rối/da nát",
+      "next": "domain_decision",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    },
+    {
+      "id": "domain_decision",
+      "question": "Quyết định chuyên môn theo lý thuyết là gì?",
+      "criteria": "Phân cấp: logo thắng rõ, một dấu hiệu thật, vùng tĩnh lớn",
+      "action_then": "Logo nổi/chìm cùng màu chất liệu",
+      "action_else": "Giảm vân, tăng tương phản nổi/chìm",
+      "verifier": "Squint test + cỡ nhỏ",
+      "fallback": "Cấm bôi đỏ, cấm dán nổi giả",
+      "next": "tool_execution",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    },
+    {
+      "id": "tool_execution",
+      "question": "Thao tác công cụ cụ thể nào thực thi quyết định?",
+      "criteria": "Alpha logo chuẩn làm heightmap, shading nhân lên chất liệu",
+      "action_then": "Ghép bằng code/tạo ảnh có logo khóa làm gốc",
+      "action_else": "Đổi công cụ ghép, không sinh lại logo",
+      "verifier": "Ảnh đầy khung 1600, logo khớp gốc",
+      "fallback": "Cấm cắt ghép mẩu",
+      "next": "verification",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    },
+    {
+      "id": "verification",
+      "question": "Bằng chứng nào chứng minh kết quả đạt?",
+      "criteria": "ndesign-gate surface PASS, mắt so cạnh gốc đạt",
+      "action_then": "Trình Tiến kèm gate-result",
+      "action_else": "Sửa trong vòng, không trình",
+      "verifier": "gate.py + checklist mắt gắn hash",
+      "fallback": "BLOCK thì không trình",
+      "next": "failure_fallback",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    },
+    {
+      "id": "failure_fallback",
+      "question": "Fail thì cấm đường nào, chuyển đường nào?",
+      "criteria": "Fail lặp 2 lần cùng đường thì cấm đường đó",
+      "action_then": "Ghi banned_paths, chuyển fallback",
+      "action_else": "Nghiên cứu nguồn mới",
+      "verifier": "Mạng cập nhật, brain search gọi lại",
+      "fallback": "Cấm lặp đường đã fail",
+      "next": "episode",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    },
+    {
+      "id": "episode",
+      "question": "Đường đã proof nào lưu lại cho lần sau?",
+      "criteria": "Chỉ lưu episode khi Tiến duyệt hoặc gate+so gốc đạt",
+      "action_then": "Ghi ghi chú chuẩn + checksum file khóa",
+      "action_else": "Giữ trạng thái nợ, không cache",
+      "verifier": "brain search trả đúng đoạn",
+      "fallback": "Không cache khả năng lý thuyết",
+      "next": "done",
+      "source_refs": [
+        "tai-lieu-nhan-dien-va-page (NN/g, Gestalt, WCAG, hệ nhận diện)",
+        "neito-thuong-hieu chuẩn khóa logo"
+      ]
+    }
+  ],
+  "first_real_task": {
+    "request": "bề mặt NDesign tách riêng từng loại",
+    "evidence": "bộ sinh tự do sai logo bị gate BLOCK 13/12, đường ghép logo chuẩn đã xác định",
+    "verdict": "BLOCK"
+  },
+  "episodes": [],
+  "banned_paths": [
+    "sinh ảnh bề mặt tự do không giữ logo chuẩn",
+    "cắt ghép mẩu",
+    "nền caro vẽ sẵn giả alpha"
+  ]
+}
