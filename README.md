@@ -24,6 +24,23 @@ the user can decide. Guessing instead of researching is a defect. A topic
 is not "learned" until the network has run on a first real task and the
 verifier passed on the real artifact.
 
+A tracker is knowledge plus real images of the state it measures, not
+prose alone. Co-checking decomposes an input into component trackers and
+passes only when every component passes its criteria at once — one
+failure blocks the whole result, no averaging. Cross-verification: every
+tracker failure requires finding its root cause and relearning the
+related knowledge before retrying. Re-verification checks results again
+against learned knowledge and each tracker's error probability
+(proof level, failure history, evidence confidence); low-proof trackers
+need an independent second check before their result is trusted.
+
+Composite trackers nest component trackers, so results expand
+combinatorially and co-checking covers every descendant. Per-tracker and
+per-field confidence caps trust at the weakest field. A progress
+watchdog hard-fails work that shows no measurable progress past its
+stall threshold (default 600s). A durable ban ledger persists banned
+paths across runs; taking a banned action blocks co-check.
+
 Changing tools does not change the reasoning network. Image generation,
 drawing software, Blender, code, browsers, games, spreadsheets — only the
 action executor and its verifier change.
@@ -36,13 +53,26 @@ master-any-tool init --topic "material surfaces" --team design \
   --tool "image generation + compositing" --out ./my-network
 
 # Fill network.json from real teaching sources, then validate.
-# Missing sources, criteria, verifiers, fallbacks, or a first real
-# task with evidence => BLOCK (exit 2).
+# Missing sources, criteria, verifiers, fallbacks, real evidence images,
+# proof levels, or a first real task that passed => BLOCK (exit 2).
 master-any-tool check --network ./my-network/network.json
 
-# Get the tracker path for a concrete request
+# Co-check one input: every component tracker must pass at once
+master-any-tool co-check --network ./my-network/network.json \
+  --input ./result.json --require-all
+
+# Record a tracker failure with root cause + relearned knowledge
+master-any-tool record-fail --network ./my-network/network.json \
+  --tracker <id> --cause "<root cause>" --relearned "<knowledge relearned>"
+
+# Re-verify: low-proof / high error-probability trackers need a second check
+master-any-tool reverify --network ./my-network/network.json \
+  --second-check <tracker-id>
+
+# Walk the graph by tracker state for a concrete request
 master-any-tool plan --network ./my-network/network.json \
-  --request "make a leather surface with the approved logo"
+  --request "make a leather surface with the approved logo" \
+  --state <tracker-id>=known
 ```
 
 `SKILL.md` is the agent skill: it activates by default whenever the user

@@ -21,6 +21,41 @@ Nguồn dạy kiến thức (sách, tài liệu, khóa học, chuẩn ngành, vi
   → đạt trên việc thật thì lưu episode để lần sau đi đường đã proof
 ```
 
+- Tracker là kiến thức kèm hình ảnh thật khi đang học: mỗi tracker gắn
+  bằng chứng hình ảnh thật của trạng thái nó đo (frame, ảnh mẫu, ảnh sản
+  phẩm, sơ đồ thật), không chỉ chữ mô tả. Tracker không có hình thật đi
+  kèm là tracker chưa học xong.
+- Đồng kiểm: việc phân tích input được bóc tách thành các tracker thành
+  phần, mỗi tracker thành phần đo một khía cạnh riêng của input. Kết quả
+  kiểm chỉ đạt khi mọi tracker thành phần đạt đồng loạt các tiêu chí của
+  chúng; một tracker thành phần fail là toàn bộ kết quả fail, không lấy
+  trung bình, không bù trừ giữa các tracker.
+- Kiểm chứng chéo: mỗi khi một tracker cho giá trị fail, bắt buộc tìm
+  nguyên nhân gốc của fail đó, từ nguyên nhân tìm và học lại kiến thức
+  liên quan, bổ sung hoặc sửa tracker trước khi làm lại. Fail không được
+  xử lí bằng vá sản phẩm.
+- Tái kiểm chứng: kết quả đã đạt được kiểm lại bằng cả kiến thức đã học
+  lẫn xác suất sai lệch của từng tracker (mức proof, lịch sử fail, độ
+  tin cậy của bằng chứng). Tracker proof thấp hoặc hay fail thì kết quả
+  của nó phải qua kiểm chứng độc lập thứ hai mới được tin.
+- Tracker lớn chứa tracker nhỏ (bổ sung từ Paimon 14/12/2026): tracker
+  composite khai `children` là các tracker thành phần lồng nhau, kết quả
+  nở theo tổ hợp của thành phần (2^n phán quyết), đồng kiểm chạy trên
+  thành phần lồng nhau — phán quyết của tracker cha không thay thế kết
+  quả từng thành phần con, thiếu một thành phần là BLOCK.
+- Độ tin cậy thật từng tracker và từng trường dữ liệu (Paimon §382):
+  `confidence` cho tracker, `field_confidence` cho từng trường
+  (question/criteria/action/verifier/fallback/evidence/source). Trường
+  yếu nhất chặn độ tin của cả tracker; confidence hiệu dụng dưới 0,80
+  bắt kiểm độc lập thứ hai như tracker proof thấp.
+- Watchdog tiến triển cho việc học (quy tắc 10 phút của Paimon): quá
+  ngưỡng thời gian không tiến triển đo được là fail cứng — dừng, sửa
+  tracker/action/hệ thống, mở cửa sổ mới. Đổi vị trí vòng vòng, đọc
+  thêm tài liệu không sinh tracker/proof, không tính là tiến triển.
+- Sổ ban bền qua các lần chạy (Ledger của Paimon): đường/action bị cấm
+  ghi vào `ban_ledger` trong chính network.json kèm lí do, thời điểm
+  cấm và hạn hết cấm; ban còn hiệu lực mà vẫn đi đường đó là BLOCK ở
+  đồng kiểm. Ban chỉ gỡ khi đã học lại kiến thức liên quan.
 - Tracker đọc trạng thái thật của việc đang làm, không đọc trí nhớ ngữ cảnh.
 - Chưa biết là trạng thái hợp lệ: tracker `unknown` bắt tra nguồn hoặc hỏi
   Tiến một câu duy nhất chỉ Tiến quyết được. Đoán thay tra cứu là lỗi.
@@ -57,7 +92,16 @@ quyết cổng của skill này bị trả lại.
    - action then (đạt) và action else (chưa đạt) gắn thao tác công cụ;
    - verifier: bằng chứng nào chứng minh action đã đổi trạng thái đúng;
    - fallback/ban: fail thì cấm đường nào, chuyển đường nào;
-   - tracker kế tiếp.
+   - tracker kế tiếp;
+   - `evidence_images`: hình ảnh thật của trạng thái tracker đo;
+   - `proof_level` 0–3 (chưa học / đã đọc nguồn / đã chạy việc thật /
+     proof nhiều lần), `error_probability` (bỏ trống thì tool suy từ
+     proof + lịch sử fail), `fail_history` gồm nguyên nhân và kiến thức
+     học lại của từng lần fail;
+   - `children` nếu là tracker lớn chứa tracker thành phần lồng nhau;
+   - `confidence` và `field_confidence` độ tin cậy thật từng trường;
+   - mạng khai `watchdog.stall_threshold_secs` (mặc định 600) và
+     `ban_ledger` sổ ban bền.
    Gốc ngang hàng tối thiểu: mục tiêu/ngữ cảnh dùng, nguồn/chuẩn khóa,
    quan sát trạng thái, quyết định chuyên môn của lĩnh vực, thực thi công
    cụ, kiểm chứng, lỗi/fallback, episode. Lĩnh vực tự thêm gốc chuyên môn.
@@ -65,12 +109,38 @@ quyết cổng của skill này bị trả lại.
    `master-any-tool init --topic <chủ đề> --team <đội> --tool <công cụ> --out <thư mục>`
    rồi điền `network.json` từ nguồn đã đọc.
    `master-any-tool check --network <network.json>` — thiếu nguồn, tiêu
-   chí, verifier, fallback hoặc việc thật đầu tiên là BLOCK (exit 2).
+   chí, verifier, fallback, hình ảnh thật, proof, hoặc việc thật đầu tiên
+   chưa PASS là BLOCK (exit 2). Id trùng và chu trình đồ thị cũng BLOCK.
 5. **Chạy mạng trên việc thật đầu tiên.** Dùng
-   `master-any-tool plan --network <network.json> --request "<yêu cầu>"`
-   lấy đường tracker phải đi, thực thi bằng công cụ thật, verifier từng
-   bước bằng mắt/tai/tay trên bản thật như Tiến sẽ xem, so cạnh gốc/mẫu.
-   Chưa qua việc thật thì chưa báo đã học.
+   `master-any-tool plan --network <network.json> --request "<yêu cầu>"
+   --state <tracker>=known|unknown|fail` duyệt đồ thị theo trạng thái:
+   known đi nhánh then, unknown/fail dừng đúng tracker đó với nhánh else.
+   Thực thi bằng công cụ thật, verifier từng bước bằng mắt/tai/tay trên
+   bản thật như Tiến sẽ xem, so cạnh gốc/mẫu. Chưa qua việc thật thì
+   chưa báo đã học.
+   - Đồng kiểm một input: `master-any-tool co-check --network
+     <network.json> --input <kết-quả.json> [--require-all]` — mọi tracker
+     thành phần PASS đồng loạt mới PASS, một FAIL/UNKNOWN là BLOCK,
+     không bù trừ; FAIL thiếu nguyên nhân hoặc kiến thức học lại cũng
+     BLOCK; tracker proof thấp PASS mà thiếu kiểm độc lập thứ hai cũng
+     BLOCK.
+   - Tracker fail: `master-any-tool record-fail --network <network.json>
+     --tracker <id> --cause "<nguyên nhân gốc>" --relearned "<kiến thức
+     học lại>"` ghi vào lịch sử fail trước khi chạy lại.
+   - Tái kiểm chứng: `master-any-tool reverify --network <network.json>
+     --second-check <id>...` — tracker proof dưới 2, xác suất sai lệch
+     trên 0,20 hoặc confidence hiệu dụng dưới 0,80 phải có kiểm độc lập
+     thứ hai mới PASS.
+   - Đồng kiểm tracker lồng nhau: kết quả phải có đủ mọi tracker thành
+     phần con cháu của tracker composite được báo; action trong kết quả
+     (`action`) đối chiếu sổ ban bền, đi đường bị cấm là BLOCK.
+   - Sổ ban bền: `master-any-tool ban --network <network.json> --path
+     <đường> --reason "<lí do>" [--tracker <id>] [--ttl-secs <n>]` ghi
+     vào network.json; `master-any-tool bans --network <network.json>`
+     liệt kê ban còn hiệu lực và đã hết hạn.
+   - Watchdog tiến triển: `master-any-tool watchdog --network
+     <network.json> --since-progress-secs <n>` — quá ngưỡng là HARD
+     FAIL, dừng sửa hệ thống, không mài tiếp.
 6. **Lưu episode và ghi bộ nhớ.** Đường đã proof, lỗi đã mắc, đường bị cấm
    ghi vào ghi chú chuẩn của nhánh ngay trong vòng; brain search gọi lại
    được; nén ngữ cảnh sau khi ghi.
@@ -82,6 +152,14 @@ quyết cổng của skill này bị trả lại.
 
 - [ ] Nguồn dạy kiến thức thật đã đọc, gắn từng tracker
 - [ ] Mọi tracker có tiêu chí đo được, action then/else, verifier, fallback
+- [ ] Mọi tracker kèm hình ảnh thật của trạng thái nó đo
+- [ ] Đồng kiểm đạt đồng loạt mọi tracker thành phần, không bù trừ
+- [ ] Tracker fail đã tìm nguyên nhân và học lại kiến thức liên quan
+- [ ] Tái kiểm chứng bằng kiến thức đã học và xác suất sai lệch từng tracker
+- [ ] Tracker composite đồng kiểm đủ thành phần lồng nhau, không lấy phán quyết cha thay con
+- [ ] Confidence từng tracker/trường đã khai thật, trường yếu đã kiểm độc lập thứ hai
+- [ ] Watchdog tiến triển không HARD FAIL trong vòng học
+- [ ] Sổ ban bền không bị vi phạm, ban còn hiệu lực đã tránh hoặc học lại để gỡ
 - [ ] `master-any-tool check` PASS
 - [ ] Đã chạy mạng trên một việc thật, verifier bằng bản thật
 - [ ] Episode/lỗi/đường cấm đã ghi ghi chú chuẩn, brain search gọi lại được
@@ -111,3 +189,26 @@ Tool viết bằng Rust (Cargo, clap, serde), không Python. Luật chung của
 Tiến 13/12/2026: Rust được thì Rust hết; chỉ khi bị ép Python bởi thư
 viện/hệ sinh thái mới phối hợp, Rust giữ lõi quyết định/kiểm chứng,
 Python chỉ làm cầu nối mỏng tới thư viện đó.
+
+Cơ chế máy từ 14/12/2026 (v0.3.0), sáu lệnh `init`, `check`,
+`co-check`, `record-fail`, `reverify`, `plan` đo thẳng các cơ chế trên:
+tracker thiếu `evidence_images` thật hoặc `proof_level` 0 là BLOCK;
+đồng kiểm đạt đồng loạt mọi tracker thành phần, một fail chặn toàn bộ;
+kiểm chứng chéo bắt nguyên nhân và kiến thức học lại cho từng fail;
+tái kiểm chứng theo `proof_level`, lịch sử fail và xác suất sai lệch
+(suy mặc định: proof 0/1/2/3 → 0,50/0,30/0,15/0,05 cộng 0,05 mỗi lần
+fail), proof dưới 2 hoặc xác suất trên 0,20 cần kiểm độc lập thứ hai;
+`check` chỉ PASS khi việc thật đầu tiên verdict PASS; `plan` duyệt đồ
+thị theo trạng thái known/unknown/fail, bắt chu trình và id trùng.
+Test tự động trong `src/main.rs` phủ từng ca âm tính.
+
+Bổ sung cho nhau với Paimon 14/12/2026 (v0.4.0, Tiến lệnh 01:09): thêm
+ba lệnh `ban`, `bans`, `watchdog`. Tracker composite `children` lồng
+nhau, `check` báo số tracker composite, độ sâu lồng và số tổ hợp kết
+quả nở ra; đồng kiểm bắt đủ kết quả mọi thành phần con cháu. Confidence
+thật từng tracker/trường, trường yếu nhất chặn độ tin, dưới 0,80 bắt
+kiểm độc lập thứ hai. Watchdog tiến triển mặc định 600 giây không tiến
+triển đo được là HARD FAIL. Sổ ban bền `ban_ledger` nằm trong
+network.json qua các lần chạy, action bị cấm còn hiệu lực là BLOCK ở
+đồng kiểm. Test tự động phủ composite lồng, confidence từng trường,
+watchdog và sổ ban bền.

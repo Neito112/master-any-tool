@@ -1,16 +1,53 @@
-//! Master Any Tool gate: scaffold, validate, and traverse a tracker network.
+//! Master Any Tool gate: scaffold, validate, co-check, cross-check,
+//! re-verify, and traverse a tracker network.
 //!
 //! A learning request is only "learned" when theory from real sources has
-//! been distilled into trackers with measurable criteria, tool actions,
-//! verifiers and fallbacks, and the network has run on a first real task
-//! with evidence.
+//! been distilled into trackers that each carry real evidence images,
+//! measurable criteria, tool actions, verifiers and fallbacks, and the
+//! network has run on a first real task whose verdict is PASS.
+//!
+//! Mechanisms (Tiến 14/12/2026):
+//! - Tracker = knowledge + real image evidence of the state it measures.
+//! - Co-check (đồng kiểm): an input is decomposed into component trackers;
+//!   the result passes only when every component passes simultaneously.
+//!   One fail blocks everything; no averaging, no compensation.
+//! - Cross-check (kiểm chứng chéo): a failing tracker must record its root
+//!   cause and the knowledge relearned before it may run again.
+//! - Re-verify (tái kiểm chứng): results are re-checked against learned
+//!   knowledge and each tracker's error probability (proof level + fail
+//!   history). Low-proof / high-error trackers need a second independent
+//!   check before their result is trusted.
+//!
+//! Cross-fertilised with Paimon's game-learning architecture (Tiến
+//! 14/12/2026 01:09, v0.4.0):
+//! - Composite trackers: a big tracker contains component trackers
+//!   (`children`); outcomes bloom combinatorially over components and
+//!   co-check runs over the nested components, not just the parent.
+//! - Real confidence per tracker and per data field (`confidence`,
+//!   `field_confidence`); the weakest field caps trust in the tracker.
+//! - Progress watchdog for learning: no measurable progress past the
+//!   threshold is a hard fail — stop and fix the system, don't grind.
+//! - Durable ban ledger (`ban_ledger`) persisted in network.json across
+//!   runs: banned paths stay banned until expiry, with reason recorded.
 
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+/// Print one line to stdout, ignoring broken pipe (piping into `head`
+/// must not panic).
+macro_rules! outln {
+    () => {{
+        let _ = writeln!(std::io::stdout().lock());
+    }};
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stdout().lock(), $($arg)*);
+    }};
+}
 
 const ROOTS: [(&str, &str); 8] = [
     ("goal_context", "Mục tiêu và ngữ cảnh dùng thật là gì?"),
@@ -21,6 +58,30 @@ const ROOTS: [(&str, &str); 8] = [
     ("verification", "Bằng chứng nào chứng minh kết quả đạt?"),
     ("failure_fallback", "Fail thì cấm đường nào, chuyển đường nào?"),
     ("episode", "Đường đã proof nào lưu lại cho lần sau?"),
+];
+
+/// Proof levels: 0 = not learned, 1 = source read, 2 = ran on real work,
+/// 3 = proven repeatedly.
+const MAX_PROOF_LEVEL: u8 = 3;
+/// Trackers below this proof level need a second independent check.
+const TRUSTED_PROOF_LEVEL: u8 = 2;
+/// Effective error probability above this needs a second independent check.
+const ERROR_PROB_THRESHOLD: f64 = 0.20;
+/// Effective confidence (weakest field) below this needs a second check.
+const CONFIDENCE_THRESHOLD: f64 = 0.80;
+/// Default learning-progress watchdog window: 10 minutes without
+/// measurable progress is a hard fail (Paimon's 10-minute rule).
+const DEFAULT_STALL_THRESHOLD_SECS: u64 = 600;
+/// Data fields that may carry their own real confidence value.
+const CONFIDENCE_FIELDS: [&str; 8] = [
+    "question",
+    "criteria",
+    "action_then",
+    "action_else",
+    "verifier",
+    "fallback",
+    "evidence_images",
+    "source_refs",
 ];
 
 #[derive(Parser)]
@@ -43,21 +104,111 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Validate a network; incomplete theory/tool/verifier/first task = BLOCK
+    /// Validate a network; incomplete theory/image/proof/first task = BLOCK
     Check {
         #[arg(long)]
         network: PathBuf,
     },
-    /// Print the tracker path for a concrete request
+    /// Co-check (đồng kiểm): every component tracker of one input must PASS
+    /// simultaneously; one FAIL/UNKNOWN blocks, no compensation
+    CoCheck {
+        #[arg(long)]
+        network: PathBuf,
+        /// JSON file: {"input": "...", "results": [{"tracker": id,
+        /// "verdict": "PASS|FAIL|UNKNOWN", "evidence": "...",
+        /// "cause": "...", "relearned": "...", "second_check": true}]}
+        #[arg(long)]
+        input: PathBuf,
+        /// Require a result for every tracker in the network
+        #[arg(long)]
+        require_all: bool,
+    },
+    /// Cross-check (kiểm chứng chéo): record a tracker failure with its root
+    /// cause and relearned knowledge before it may run again
+    RecordFail {
+        #[arg(long)]
+        network: PathBuf,
+        #[arg(long)]
+        tracker: String,
+        #[arg(long)]
+        cause: String,
+        #[arg(long)]
+        relearned: String,
+    },
+    /// Re-verify (tái kiểm chứng): low-proof / high-error trackers need a
+    /// second independent check, named via repeated --second-check <id>
+    Reverify {
+        #[arg(long)]
+        network: PathBuf,
+        #[arg(long = "second-check")]
+        second_check: Vec<String>,
+    },
+    /// Traverse the tracker graph for a concrete request. Repeat
+    /// --state <tracker>=known|unknown|fail; unspecified = known.
+    /// unknown/fail stops at that tracker with its else action.
     Plan {
         #[arg(long)]
         network: PathBuf,
         #[arg(long)]
         request: String,
+        #[arg(long = "state")]
+        state: Vec<String>,
+    },
+    /// Ban a path/action in the durable ban ledger (persisted in
+    /// network.json across runs; survives restarts until expiry)
+    Ban {
+        #[arg(long)]
+        network: PathBuf,
+        /// Banned path or action label
+        #[arg(long)]
+        path: String,
+        /// Why it is banned (mandatory, sổ ban bền)
+        #[arg(long)]
+        reason: String,
+        /// Tracker the ban belongs to, if any
+        #[arg(long)]
+        tracker: Option<String>,
+        /// Seconds until the ban expires; omit = permanent until relearned
+        #[arg(long)]
+        ttl_secs: Option<u64>,
+        /// Current epoch seconds (injectable for tests/replay)
+        #[arg(long)]
+        now: Option<u64>,
+    },
+    /// List the durable ban ledger: active vs expired bans
+    Bans {
+        #[arg(long)]
+        network: PathBuf,
+        #[arg(long)]
+        now: Option<u64>,
+    },
+    /// Progress watchdog for learning: no measurable progress past the
+    /// threshold = hard fail, stop and fix the system
+    Watchdog {
+        #[arg(long)]
+        network: PathBuf,
+        /// Seconds since the last measurable progress marker
+        #[arg(long)]
+        since_progress_secs: u64,
+        /// Override the network's stall threshold (seconds)
+        #[arg(long)]
+        threshold_secs: Option<u64>,
     },
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct FailRecord {
+    #[serde(default)]
+    at: String,
+    /// Root cause of the failure (kiểm chứng chéo). Empty = BLOCK.
+    #[serde(default)]
+    cause: String,
+    /// Knowledge relearned from the cause. Empty = BLOCK.
+    #[serde(default)]
+    relearned: String,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
 struct Tracker {
     id: String,
     #[serde(default)]
@@ -76,9 +227,125 @@ struct Tracker {
     next: String,
     #[serde(default)]
     source_refs: Vec<String>,
+    /// Real image evidence of the state this tracker measures (frame,
+    /// sample image, product image, real diagram). Missing = BLOCK.
+    #[serde(default)]
+    evidence_images: Vec<String>,
+    /// 0 not learned / 1 source read / 2 ran on real work / 3 proven often.
+    #[serde(default)]
+    proof_level: u8,
+    /// Declared error probability 0..=1; absent = derived from proof+fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error_probability: Option<f64>,
+    #[serde(default)]
+    fail_history: Vec<FailRecord>,
+    /// Composite tracker: ids of component trackers this big tracker
+    /// contains. Outcomes bloom combinatorially over components; co-check
+    /// must cover the nested components, not just the parent verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    children: Vec<String>,
+    /// Real confidence in this tracker as a whole, 0..=1 (detector /
+    /// measurement confidence, Paimon §382 style). Absent = derived from
+    /// error probability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confidence: Option<f64>,
+    /// Real confidence per data field, e.g. {"verifier": 0.62}. The
+    /// weakest field caps trust in the whole tracker.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    field_confidence: std::collections::BTreeMap<String, f64>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+/// One durable ban-ledger entry. Persisted inside network.json so bans
+/// survive across runs/restarts (Paimon Ledger226 style).
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct BanRecord {
+    /// Banned path or action label.
+    #[serde(default)]
+    path: String,
+    /// Tracker the ban belongs to (empty = network-wide).
+    #[serde(default)]
+    tracker: String,
+    /// Why it is banned. Empty = BLOCK.
+    #[serde(default)]
+    reason: String,
+    /// Epoch seconds when banned.
+    #[serde(default)]
+    banned_at: u64,
+    /// Epoch seconds when the ban expires; None = permanent until the
+    /// knowledge is relearned and the entry is removed deliberately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<u64>,
+}
+
+impl BanRecord {
+    fn is_active(&self, now: u64) -> bool {
+        self.expires_at.map(|e| now < e).unwrap_or(true)
+    }
+}
+
+/// Learning-progress watchdog configuration (Paimon progress_watchdog).
+#[derive(Serialize, Deserialize, Clone)]
+struct WatchdogConfig {
+    /// Seconds without measurable progress before hard fail.
+    #[serde(default = "default_stall_threshold")]
+    stall_threshold_secs: u64,
+}
+
+fn default_stall_threshold() -> u64 {
+    DEFAULT_STALL_THRESHOLD_SECS
+}
+
+impl Default for WatchdogConfig {
+    fn default() -> Self {
+        WatchdogConfig {
+            stall_threshold_secs: DEFAULT_STALL_THRESHOLD_SECS,
+        }
+    }
+}
+
+impl Tracker {
+    fn fail_count(&self) -> usize {
+        self.fail_history.len()
+    }
+
+    /// Effective error probability: declared value wins; otherwise derived
+    /// from proof level plus fail history.
+    fn effective_error_probability(&self) -> f64 {
+        if let Some(p) = self.error_probability {
+            return p.clamp(0.0, 1.0);
+        }
+        let base = match self.proof_level {
+            0 => 0.50,
+            1 => 0.30,
+            2 => 0.15,
+            _ => 0.05,
+        };
+        (base + 0.05 * self.fail_count() as f64).min(0.95)
+    }
+
+    /// Effective confidence: declared tracker confidence (or
+    /// 1 - error probability) capped by the weakest field confidence.
+    /// One weak field makes the whole tracker untrustworthy.
+    fn effective_confidence(&self) -> f64 {
+        let base = self
+            .confidence
+            .unwrap_or_else(|| 1.0 - self.effective_error_probability());
+        let weakest_field = self
+            .field_confidence
+            .values()
+            .copied()
+            .fold(1.0_f64, f64::min);
+        base.min(weakest_field).clamp(0.0, 1.0)
+    }
+
+    fn needs_second_check(&self) -> bool {
+        self.proof_level < TRUSTED_PROOF_LEVEL
+            || self.effective_error_probability() > ERROR_PROB_THRESHOLD
+            || self.effective_confidence() < CONFIDENCE_THRESHOLD
+    }
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
 struct FirstRealTask {
     #[serde(default)]
     request: String,
@@ -88,7 +355,7 @@ struct FirstRealTask {
     verdict: String,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 struct Network {
     #[serde(default)]
     topic: String,
@@ -106,64 +373,129 @@ struct Network {
     episodes: Vec<serde_json::Value>,
     #[serde(default)]
     banned_paths: Vec<String>,
+    /// Durable ban ledger persisted across runs (sổ ban bền).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ban_ledger: Vec<BanRecord>,
+    /// Learning-progress watchdog configuration.
+    #[serde(default)]
+    watchdog: WatchdogConfig,
 }
 
-fn cmd_init(topic: String, team: String, tool: String, out: PathBuf) -> ExitCode {
-    if let Err(e) = fs::create_dir_all(&out) {
-        eprintln!("cannot create {}: {e}", out.display());
-        return ExitCode::from(2);
+#[derive(Serialize, Deserialize, Default)]
+struct CoCheckResult {
+    #[serde(default)]
+    tracker: String,
+    #[serde(default)]
+    verdict: String,
+    #[serde(default)]
+    evidence: String,
+    /// Required when verdict is FAIL (kiểm chứng chéo).
+    #[serde(default)]
+    cause: String,
+    /// Required when verdict is FAIL (kiểm chứng chéo).
+    #[serde(default)]
+    relearned: String,
+    /// A second independent check was done (tái kiểm chứng).
+    #[serde(default)]
+    second_check: bool,
+    /// Action/path actually taken; checked against the durable ban ledger.
+    #[serde(default)]
+    action: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct CoCheckInput {
+    #[serde(default)]
+    input: String,
+    #[serde(default)]
+    results: Vec<CoCheckResult>,
+}
+
+fn is_blank_or_todo(value: &str) -> bool {
+    value.trim().is_empty() || value.trim_start().starts_with("TODO")
+}
+
+/// All descendant component tracker ids of a composite tracker
+/// (recursive, cycle-safe). Outcomes bloom over these components.
+fn descendants(network: &Network, root: &str) -> Vec<String> {
+    let by_id: HashMap<&str, &Tracker> =
+        network.trackers.iter().map(|t| (t.id.as_str(), t)).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stack: Vec<String> = by_id
+        .get(root)
+        .map(|t| t.children.clone())
+        .unwrap_or_default();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if let Some(child) = by_id.get(id.as_str()) {
+            stack.extend(child.children.iter().cloned());
+        }
+        out.push(id);
     }
-    let trackers = ROOTS
+    out
+}
+
+/// Depth of the deepest composite nesting (0 = flat network).
+fn composite_depth(network: &Network) -> usize {
+    fn depth(network: &Network, id: &str, seen: &mut HashSet<String>) -> usize {
+        let Some(tracker) = network.trackers.iter().find(|t| t.id == id) else {
+            return 0;
+        };
+        if tracker.children.is_empty() || !seen.insert(id.to_string()) {
+            return 0;
+        }
+        1 + tracker
+            .children
+            .iter()
+            .map(|c| depth(network, c, &mut seen.clone()))
+            .max()
+            .unwrap_or(0)
+    }
+    network
+        .trackers
         .iter()
-        .enumerate()
-        .map(|(i, (id, question))| Tracker {
-            id: id.to_string(),
-            question: question.to_string(),
-            criteria: "TODO tiêu chí đo được phân known/unknown/fail".into(),
-            action_then: "TODO thao tác công cụ khi đạt".into(),
-            action_else: "TODO thao tác khi chưa đạt / tra nguồn / hỏi".into(),
-            verifier: "TODO bằng chứng thật chứng minh trạng thái đổi đúng".into(),
-            fallback: "TODO đường bị cấm và đường thay thế khi fail".into(),
-            next: ROOTS.get(i + 1).map(|r| r.0.to_string()).unwrap_or_else(|| "done".into()),
-            source_refs: Vec::new(),
-        })
-        .collect();
-    let network = Network {
-        topic,
-        team,
-        tool,
-        sources: Vec::new(),
-        trackers,
-        first_real_task: FirstRealTask::default(),
-        episodes: Vec::new(),
-        banned_paths: Vec::new(),
-    };
-    let path = out.join("network.json");
-    match serde_json::to_string_pretty(&network).map(|s| fs::write(&path, s)) {
-        Ok(Ok(())) => {
-            println!("created {}", path.display());
-            println!(
-                "fill sources + trackers from real teaching sources, then run: master-any-tool check --network {}",
-                path.display()
-            );
-            ExitCode::SUCCESS
-        }
-        Ok(Err(e)) => {
-            eprintln!("cannot write {}: {e}", path.display());
-            ExitCode::from(2)
-        }
-        Err(e) => {
-            eprintln!("cannot serialize network: {e}");
-            ExitCode::from(2)
-        }
+        .map(|t| depth(network, &t.id, &mut HashSet::new()))
+        .max()
+        .unwrap_or(0)
+}
+
+fn now_epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Bans still in force at `now` (durable ledger + legacy banned_paths).
+fn active_bans(network: &Network, now: u64) -> Vec<&BanRecord> {
+    network
+        .ban_ledger
+        .iter()
+        .filter(|b| b.is_active(now))
+        .collect()
+}
+
+/// Progress watchdog: no measurable progress past the threshold is a
+/// hard fail — stop, fix the system, then run a new window. Moving in
+/// circles does not count as progress (Paimon 10-minute rule).
+fn watchdog_check(network: &Network, since_progress_secs: u64, threshold: Option<u64>) -> Vec<String> {
+    let limit = threshold.unwrap_or(network.watchdog.stall_threshold_secs);
+    if limit == 0 {
+        return vec!["watchdog: stall threshold must be > 0 seconds".into()];
+    }
+    if since_progress_secs > limit {
+        vec![format!(
+            "watchdog HARD FAIL: {since_progress_secs}s without measurable progress exceeds {limit}s threshold — stop, fix tracker/action/system, then start a new window (không mài tiếp)"
+        )]
+    } else {
+        Vec::new()
     }
 }
 
-fn load_network(path: &Path) -> Result<Network, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("invalid network JSON {}: {e}", path.display()))
-}
-
+/// Structural + gate validation. Empty problems = learned (PASS).
 fn validate(network: &Network) -> Vec<String> {
     let mut problems = Vec::new();
     if network.topic.is_empty() {
@@ -182,7 +514,16 @@ fn validate(network: &Network) -> Vec<String> {
             ROOTS.len()
         ));
     }
+    // Duplicate ids.
+    let mut seen: HashSet<&str> = HashSet::new();
+    for tracker in &network.trackers {
+        if !seen.insert(tracker.id.as_str()) {
+            problems.push(format!("duplicate tracker id '{}'", tracker.id));
+        }
+    }
     let ids: HashSet<&str> = network.trackers.iter().map(|t| t.id.as_str()).collect();
+    let by_id: HashMap<&str, &Tracker> =
+        network.trackers.iter().map(|t| (t.id.as_str(), t)).collect();
     for tracker in &network.trackers {
         let fields: [(&str, &str); 7] = [
             ("question", &tracker.question),
@@ -203,13 +544,166 @@ fn validate(network: &Network) -> Vec<String> {
         if tracker.source_refs.is_empty() {
             problems.push(format!("tracker {}: missing source_refs", tracker.id));
         }
+        // Tracker = knowledge + real image evidence. Missing = not learned.
+        if tracker.evidence_images.is_empty()
+            || tracker.evidence_images.iter().all(|i| is_blank_or_todo(i))
+        {
+            problems.push(format!(
+                "tracker {}: missing evidence_images (real image of the measured state)",
+                tracker.id
+            ));
+        }
+        if tracker.proof_level > MAX_PROOF_LEVEL {
+            problems.push(format!(
+                "tracker {}: proof_level {} out of range 0..={MAX_PROOF_LEVEL}",
+                tracker.id, tracker.proof_level
+            ));
+        } else if tracker.proof_level == 0 {
+            problems.push(format!(
+                "tracker {}: proof_level 0 (not learned yet)",
+                tracker.id
+            ));
+        }
+        if let Some(p) = tracker.error_probability {
+            if !(0.0..=1.0).contains(&p) {
+                problems.push(format!(
+                    "tracker {}: error_probability {p} out of range 0..=1",
+                    tracker.id
+                ));
+            }
+        }
+        // Cross-check: every recorded failure needs cause + relearned.
+        for (i, fail) in tracker.fail_history.iter().enumerate() {
+            if is_blank_or_todo(&fail.cause) {
+                problems.push(format!(
+                    "tracker {}: fail_history[{i}] missing cause (kiểm chứng chéo)",
+                    tracker.id
+                ));
+            }
+            if is_blank_or_todo(&fail.relearned) {
+                problems.push(format!(
+                    "tracker {}: fail_history[{i}] missing relearned knowledge (kiểm chứng chéo)",
+                    tracker.id
+                ));
+            }
+        }
         if !tracker.next.is_empty() && tracker.next != "done" && !ids.contains(tracker.next.as_str()) {
             problems.push(format!(
                 "tracker {}: next '{}' not in network",
                 tracker.id, tracker.next
             ));
         }
+        // Composite tracker: children must exist, not be itself, no dupes.
+        let mut child_seen: HashSet<&str> = HashSet::new();
+        for child in &tracker.children {
+            if child == &tracker.id {
+                problems.push(format!(
+                    "tracker {}: composite child is itself",
+                    tracker.id
+                ));
+            } else if !ids.contains(child.as_str()) {
+                problems.push(format!(
+                    "tracker {}: composite child '{child}' not in network",
+                    tracker.id
+                ));
+            }
+            if !child_seen.insert(child.as_str()) {
+                problems.push(format!(
+                    "tracker {}: duplicate composite child '{child}'",
+                    tracker.id
+                ));
+            }
+        }
+        // Real confidence per tracker and per field must be in range and
+        // name real data fields (Paimon §382 detector confidence).
+        if let Some(c) = tracker.confidence {
+            if !(0.0..=1.0).contains(&c) {
+                problems.push(format!(
+                    "tracker {}: confidence {c} out of range 0..=1",
+                    tracker.id
+                ));
+            }
+        }
+        for (field, value) in &tracker.field_confidence {
+            if !CONFIDENCE_FIELDS.contains(&field.as_str()) {
+                problems.push(format!(
+                    "tracker {}: field_confidence key '{field}' is not a data field",
+                    tracker.id
+                ));
+            }
+            if !(0.0..=1.0).contains(value) {
+                problems.push(format!(
+                    "tracker {}: field_confidence[{field}] {value} out of range 0..=1",
+                    tracker.id
+                ));
+            }
+        }
     }
+    // Composite nesting must be acyclic (a big tracker cannot contain
+    // itself through descendants).
+    for tracker in &network.trackers {
+        if descendants(network, &tracker.id)
+            .iter()
+            .any(|d| d == &tracker.id)
+        {
+            problems.push(format!(
+                "composite cycle: tracker {} contains itself through children",
+                tracker.id
+            ));
+        }
+    }
+    // Durable ban ledger entries must be complete and sane.
+    for (i, ban) in network.ban_ledger.iter().enumerate() {
+        if is_blank_or_todo(&ban.path) {
+            problems.push(format!("ban_ledger[{i}]: missing banned path"));
+        }
+        if is_blank_or_todo(&ban.reason) {
+            problems.push(format!(
+                "ban_ledger[{i}] ({}): missing reason (sổ ban bền)",
+                ban.path
+            ));
+        }
+        if !ban.tracker.is_empty() && !ids.contains(ban.tracker.as_str()) {
+            problems.push(format!(
+                "ban_ledger[{i}]: tracker '{}' not in network",
+                ban.tracker
+            ));
+        }
+        if let Some(expires) = ban.expires_at {
+            if expires <= ban.banned_at {
+                problems.push(format!(
+                    "ban_ledger[{i}] ({}): expires_at must be after banned_at",
+                    ban.path
+                ));
+            }
+        }
+    }
+    if network.watchdog.stall_threshold_secs == 0 {
+        problems.push("watchdog stall_threshold_secs must be > 0".into());
+    }
+    // Cycle detection over `next` edges.
+    for tracker in &network.trackers {
+        let mut path: Vec<&str> = Vec::new();
+        let mut cur: &str = tracker.id.as_str();
+        loop {
+            if path.contains(&cur) {
+                problems.push(format!(
+                    "cycle in tracker graph: {} -> {cur}",
+                    path.join(" -> ")
+                ));
+                break;
+            }
+            path.push(cur);
+            match by_id.get(cur) {
+                Some(t) if t.next != "done" && ids.contains(t.next.as_str()) => {
+                    cur = t.next.as_str();
+                }
+                _ => break,
+            }
+        }
+    }
+    problems.dedup();
+    // First real task: only a PASS verdict counts as learned.
     let task = &network.first_real_task;
     for (field, value) in [
         ("request", &task.request),
@@ -222,10 +716,314 @@ fn validate(network: &Network) -> Vec<String> {
             ));
         }
     }
-    if !task.verdict.is_empty() && !matches!(task.verdict.to_uppercase().as_str(), "PASS" | "BLOCK") {
-        problems.push("first_real_task verdict must be PASS or BLOCK".into());
+    if !task.verdict.is_empty() {
+        match task.verdict.to_uppercase().as_str() {
+            "PASS" => {}
+            "BLOCK" => problems.push(
+                "first_real_task verdict is BLOCK (not learned until real work passes)".into(),
+            ),
+            _ => problems.push("first_real_task verdict must be PASS or BLOCK".into()),
+        }
     }
     problems
+}
+
+/// Co-check (đồng kiểm) + cross-check + re-verify over one input's
+/// component trackers. Empty problems = PASS; any component FAIL/UNKNOWN
+/// blocks the whole input, no compensation.
+fn co_check(network: &Network, input: &CoCheckInput, require_all: bool) -> Vec<String> {
+    let mut problems = Vec::new();
+    if input.results.is_empty() {
+        problems.push("co-check: no component tracker results".into());
+        return problems;
+    }
+    let by_id: HashMap<&str, &Tracker> =
+        network.trackers.iter().map(|t| (t.id.as_str(), t)).collect();
+    let mut covered: HashSet<&str> = HashSet::new();
+    for result in &input.results {
+        let Some(tracker) = by_id.get(result.tracker.as_str()) else {
+            problems.push(format!(
+                "co-check: tracker '{}' not in network",
+                result.tracker
+            ));
+            continue;
+        };
+        if !covered.insert(tracker.id.as_str()) {
+            problems.push(format!(
+                "co-check: duplicate result for tracker '{}'",
+                tracker.id
+            ));
+            continue;
+        }
+        if is_blank_or_todo(&result.evidence) {
+            problems.push(format!(
+                "co-check tracker {}: missing evidence",
+                tracker.id
+            ));
+        }
+        match result.verdict.to_uppercase().as_str() {
+            "PASS" => {
+                // Re-verify: low-proof / high-error needs a second check.
+                if tracker.needs_second_check() && !result.second_check {
+                    problems.push(format!(
+                        "co-check tracker {}: proof_level {} error_probability {:.2} requires second independent check (tái kiểm chứng)",
+                        tracker.id,
+                        tracker.proof_level,
+                        tracker.effective_error_probability()
+                    ));
+                }
+            }
+            "FAIL" => {
+                problems.push(format!(
+                    "co-check tracker {}: FAIL blocks the whole input (đồng kiểm, no compensation)",
+                    tracker.id
+                ));
+                // Cross-check: cause + relearned knowledge are mandatory.
+                if is_blank_or_todo(&result.cause) {
+                    problems.push(format!(
+                        "co-check tracker {}: FAIL without root cause (kiểm chứng chéo)",
+                        tracker.id
+                    ));
+                }
+                if is_blank_or_todo(&result.relearned) {
+                    problems.push(format!(
+                        "co-check tracker {}: FAIL without relearned knowledge (kiểm chứng chéo)",
+                        tracker.id
+                    ));
+                }
+            }
+            "UNKNOWN" => problems.push(format!(
+                "co-check tracker {}: UNKNOWN blocks the whole input (tra nguồn, không đoán)",
+                tracker.id
+            )),
+            other => problems.push(format!(
+                "co-check tracker {}: verdict '{other}' must be PASS, FAIL or UNKNOWN",
+                tracker.id
+            )),
+        }
+    }
+    // Composite trackers: a parent verdict never substitutes for its
+    // nested components. Every descendant component must have its own
+    // result in the same co-check (đồng kiểm trên tracker lồng nhau).
+    for result in &input.results {
+        for descendant in descendants(network, &result.tracker) {
+            if !covered.contains(descendant.as_str()) {
+                problems.push(format!(
+                    "co-check composite {}: nested component {descendant} has no result (parent verdict does not substitute)",
+                    result.tracker
+                ));
+            }
+        }
+        // Durable ban ledger: taking a banned action blocks the input.
+        if !result.action.trim().is_empty() {
+            for ban in active_bans(network, now_epoch()) {
+                if ban.path == result.action
+                    && (ban.tracker.is_empty() || ban.tracker == result.tracker)
+                {
+                    problems.push(format!(
+                        "co-check tracker {}: action '{}' is in the durable ban ledger ({})",
+                        result.tracker, result.action, ban.reason
+                    ));
+                }
+            }
+            if network.banned_paths.iter().any(|p| p == &result.action) {
+                problems.push(format!(
+                    "co-check tracker {}: action '{}' is a banned path",
+                    result.tracker, result.action
+                ));
+            }
+        }
+    }
+    if require_all {
+        for tracker in &network.trackers {
+            if !covered.contains(tracker.id.as_str()) {
+                problems.push(format!(
+                    "co-check: tracker {} has no result (require-all)",
+                    tracker.id
+                ));
+            }
+        }
+    }
+    problems
+}
+
+/// Re-verify (tái kiểm chứng): every low-proof / high-error tracker must be
+/// named in `second_checked`. Also surfaces incomplete fail records.
+fn reverify(network: &Network, second_checked: &HashSet<String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for tracker in &network.trackers {
+        for (i, fail) in tracker.fail_history.iter().enumerate() {
+            if is_blank_or_todo(&fail.cause) || is_blank_or_todo(&fail.relearned) {
+                problems.push(format!(
+                    "tracker {}: fail_history[{i}] incomplete cause/relearned (kiểm chứng chéo)",
+                    tracker.id
+                ));
+            }
+        }
+        if tracker.needs_second_check() && !second_checked.contains(&tracker.id) {
+            problems.push(format!(
+                "tracker {}: proof_level {} fails {} error_probability {:.2} requires second independent check (tái kiểm chứng)",
+                tracker.id,
+                tracker.proof_level,
+                tracker.fail_count(),
+                tracker.effective_error_probability()
+            ));
+        }
+    }
+    for id in second_checked {
+        if !network.trackers.iter().any(|t| &t.id == id) {
+            problems.push(format!("second-check tracker '{id}' not in network"));
+        }
+    }
+    problems
+}
+
+#[derive(Debug, PartialEq)]
+enum StepState {
+    Known,
+    Unknown,
+    Fail,
+}
+
+#[derive(Debug)]
+struct PlanStep {
+    tracker_id: String,
+    state: StepState,
+}
+
+/// Traverse the graph from the first tracker following `next`, choosing the
+/// then branch for known and stopping with the else branch on
+/// unknown/fail. Returns steps plus an optional stop reason.
+fn traverse(
+    network: &Network,
+    states: &HashMap<String, StepState>,
+) -> Result<(Vec<PlanStep>, Option<String>), String> {
+    let by_id: HashMap<&str, &Tracker> =
+        network.trackers.iter().map(|t| (t.id.as_str(), t)).collect();
+    let Some(first) = network.trackers.first() else {
+        return Err("network has no trackers".into());
+    };
+    let mut steps = Vec::new();
+    let mut visited: HashSet<&str> = HashSet::new();
+    let mut cur: &Tracker = first;
+    loop {
+        if !visited.insert(cur.id.as_str()) {
+            return Err(format!("cycle in tracker graph at '{}'", cur.id));
+        }
+        let state = match states.get(&cur.id) {
+            Some(StepState::Unknown) => StepState::Unknown,
+            Some(StepState::Fail) => StepState::Fail,
+            _ => StepState::Known,
+        };
+        let stop = match state {
+            StepState::Unknown => Some(format!(
+                "tracker {} UNKNOWN: {} (tra nguồn/học lại trước khi đi tiếp)",
+                cur.id, cur.action_else
+            )),
+            StepState::Fail => Some(format!(
+                "tracker {} FAIL: {} (ghi nguyên nhân + kiến thức học lại bằng record-fail trước khi chạy lại)",
+                cur.id, cur.action_else
+            )),
+            StepState::Known => None,
+        };
+        steps.push(PlanStep {
+            tracker_id: cur.id.clone(),
+            state,
+        });
+        if stop.is_some() {
+            return Ok((steps, stop));
+        }
+        if cur.next == "done" || cur.next.is_empty() {
+            return Ok((steps, None));
+        }
+        match by_id.get(cur.next.as_str()) {
+            Some(next) => cur = next,
+            None => return Err(format!("tracker {}: next '{}' not in network", cur.id, cur.next)),
+        }
+    }
+}
+
+fn load_network(path: &Path) -> Result<Network, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("invalid network JSON {}: {e}", path.display()))
+}
+
+fn print_verdict(extra: serde_json::Value, problems: &[String]) -> ExitCode {
+    let mut result = serde_json::json!({
+        "verdict": if problems.is_empty() { "PASS" } else { "BLOCK" },
+        "problems": problems,
+    });
+    if let (Some(obj), Some(extra_obj)) = (result.as_object_mut(), extra.as_object()) {
+        for (k, v) in extra_obj {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    outln!("{}", serde_json::to_string_pretty(&result).unwrap());
+    if problems.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
+}
+
+fn cmd_init(topic: String, team: String, tool: String, out: PathBuf) -> ExitCode {
+    if let Err(e) = fs::create_dir_all(&out) {
+        eprintln!("cannot create {}: {e}", out.display());
+        return ExitCode::from(2);
+    }
+    let trackers = ROOTS
+        .iter()
+        .enumerate()
+        .map(|(i, (id, question))| Tracker {
+            id: id.to_string(),
+            question: question.to_string(),
+            criteria: "TODO tiêu chí đo được phân known/unknown/fail".into(),
+            action_then: "TODO thao tác công cụ khi đạt".into(),
+            action_else: "TODO thao tác khi chưa đạt / tra nguồn / hỏi".into(),
+            verifier: "TODO bằng chứng thật chứng minh trạng thái đổi đúng".into(),
+            fallback: "TODO đường bị cấm và đường thay thế khi fail".into(),
+            next: ROOTS.get(i + 1).map(|r| r.0.to_string()).unwrap_or_else(|| "done".into()),
+            source_refs: Vec::new(),
+            evidence_images: vec!["TODO hình ảnh thật của trạng thái tracker đo".into()],
+            proof_level: 0,
+            error_probability: None,
+            fail_history: Vec::new(),
+            children: Vec::new(),
+            confidence: None,
+            field_confidence: std::collections::BTreeMap::new(),
+        })
+        .collect();
+    let network = Network {
+        topic,
+        team,
+        tool,
+        sources: Vec::new(),
+        trackers,
+        first_real_task: FirstRealTask::default(),
+        episodes: Vec::new(),
+        banned_paths: Vec::new(),
+        ban_ledger: Vec::new(),
+        watchdog: WatchdogConfig::default(),
+    };
+    let path = out.join("network.json");
+    match serde_json::to_string_pretty(&network).map(|s| fs::write(&path, s)) {
+        Ok(Ok(())) => {
+            outln!("created {}", path.display());
+            outln!(
+                "fill sources + trackers (incl. evidence_images + proof_level) from real teaching sources, then run: master-any-tool check --network {}",
+                path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(Err(e)) => {
+            eprintln!("cannot write {}: {e}", path.display());
+            ExitCode::from(2)
+        }
+        Err(e) => {
+            eprintln!("cannot serialize network: {e}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn cmd_check(path: &Path) -> ExitCode {
@@ -237,23 +1035,36 @@ fn cmd_check(path: &Path) -> ExitCode {
         }
     };
     let problems = validate(&network);
-    let result = serde_json::json!({
-        "topic": network.topic,
-        "tool": network.tool,
-        "trackers": network.trackers.len(),
-        "sources": network.sources.len(),
-        "verdict": if problems.is_empty() { "PASS" } else { "BLOCK" },
-        "problems": problems,
-    });
-    println!("{}", serde_json::to_string_pretty(&result).unwrap());
-    if problems.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(2)
-    }
+    let composite = network
+        .trackers
+        .iter()
+        .filter(|t| !t.children.is_empty())
+        .count();
+    // Combinatorial bloom: each composite's outcomes multiply over its
+    // descendant components (2^n verdict combinations, capped display).
+    let bloom: u64 = network
+        .trackers
+        .iter()
+        .filter(|t| !t.children.is_empty())
+        .map(|t| 1u64.checked_shl(descendants(&network, &t.id).len().min(62) as u32).unwrap_or(u64::MAX))
+        .sum();
+    print_verdict(
+        serde_json::json!({
+            "topic": network.topic,
+            "tool": network.tool,
+            "trackers": network.trackers.len(),
+            "sources": network.sources.len(),
+            "composite_trackers": composite,
+            "composite_depth": composite_depth(&network),
+            "outcome_combinations": bloom,
+            "active_bans": active_bans(&network, now_epoch()).len(),
+            "watchdog_stall_threshold_secs": network.watchdog.stall_threshold_secs,
+        }),
+        &problems,
+    )
 }
 
-fn cmd_plan(path: &Path, request: &str) -> ExitCode {
+fn cmd_co_check(path: &Path, input_path: &Path, require_all: bool) -> ExitCode {
     let network = match load_network(path) {
         Ok(n) => n,
         Err(e) => {
@@ -261,31 +1072,335 @@ fn cmd_plan(path: &Path, request: &str) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let problems: Vec<String> = validate(&network)
+    let input: CoCheckInput = match fs::read_to_string(input_path)
+        .map_err(|e| format!("cannot read {}: {e}", input_path.display()))
+        .and_then(|text| {
+            serde_json::from_str(&text)
+                .map_err(|e| format!("invalid co-check JSON {}: {e}", input_path.display()))
+        }) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let problems = co_check(&network, &input, require_all);
+    print_verdict(
+        serde_json::json!({
+            "input": input.input,
+            "components": input.results.len(),
+            "trackers_total": network.trackers.len(),
+        }),
+        &problems,
+    )
+}
+
+fn cmd_record_fail(path: &Path, tracker_id: &str, cause: &str, relearned: &str) -> ExitCode {
+    if is_blank_or_todo(cause) || is_blank_or_todo(relearned) {
+        eprintln!("record-fail requires non-empty --cause and --relearned (kiểm chứng chéo)");
+        return ExitCode::from(2);
+    }
+    let mut network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(tracker) = network.trackers.iter_mut().find(|t| t.id == tracker_id) else {
+        eprintln!("tracker '{tracker_id}' not in network");
+        return ExitCode::from(2);
+    };
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_default();
+    tracker.fail_history.push(FailRecord {
+        at,
+        cause: cause.to_string(),
+        relearned: relearned.to_string(),
+    });
+    let fails = tracker.fail_count();
+    let error_probability = tracker.effective_error_probability();
+    match serde_json::to_string_pretty(&network).map(|s| fs::write(path, s)) {
+        Ok(Ok(())) => {
+            outln!(
+                "recorded fail for tracker {tracker_id}: fail_count={fails} error_probability={error_probability:.2}"
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(Err(e)) => {
+            eprintln!("cannot write {}: {e}", path.display());
+            ExitCode::from(2)
+        }
+        Err(e) => {
+            eprintln!("cannot serialize network: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn cmd_reverify(path: &Path, second_check: &[String]) -> ExitCode {
+    let network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let second_checked: HashSet<String> = second_check.iter().cloned().collect();
+    for tracker in &network.trackers {
+        outln!(
+            "[{}] proof_level={} fails={} error_probability={:.2} confidence={:.2} children={} needs_second_check={}",
+            tracker.id,
+            tracker.proof_level,
+            tracker.fail_count(),
+            tracker.effective_error_probability(),
+            tracker.effective_confidence(),
+            tracker.children.len(),
+            tracker.needs_second_check()
+        );
+    }
+    let problems = reverify(&network, &second_checked);
+    print_verdict(
+        serde_json::json!({ "trackers": network.trackers.len() }),
+        &problems,
+    )
+}
+
+fn cmd_plan(path: &Path, request: &str, state_args: &[String]) -> ExitCode {
+    let network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    // Plan is the execution path, not the learned gate: structural defects
+    // block, while first-task verdict / evidence images / proof level are
+    // reported as warnings (the `check` gate owns those).
+    let (blocking, warnings): (Vec<String>, Vec<String>) = validate(&network)
         .into_iter()
-        .filter(|p| !p.contains("first_real_task"))
-        .collect();
-    if !problems.is_empty() {
-        println!("BLOCK: network incomplete, fill theory trackers before executing");
-        for problem in &problems {
-            println!("- {problem}");
+        .partition(|p| {
+            !(p.contains("first_real_task")
+                || p.contains("evidence_images")
+                || p.contains("proof_level 0"))
+        });
+    if !blocking.is_empty() {
+        outln!("BLOCK: network incomplete, fill theory trackers before executing");
+        for problem in &blocking {
+            outln!("- {problem}");
         }
         return ExitCode::from(2);
     }
-    println!("Request: {request}");
-    println!("Topic: {} | Tool: {}", network.topic, network.tool);
-    for (i, tracker) in network.trackers.iter().enumerate() {
-        println!("{}. [{}] {}", i + 1, tracker.id, tracker.question);
-        println!("   criteria: {}", tracker.criteria);
-        println!("   then: {}", tracker.action_then);
-        println!("   else: {}", tracker.action_else);
-        println!("   verifier: {}", tracker.verifier);
-        println!("   fallback: {}", tracker.fallback);
+    let mut states: HashMap<String, StepState> = HashMap::new();
+    for arg in state_args {
+        let Some((id, value)) = arg.split_once('=') else {
+            eprintln!("--state must be <tracker>=known|unknown|fail, got '{arg}'");
+            return ExitCode::from(2);
+        };
+        let state = match value.to_lowercase().as_str() {
+            "known" => StepState::Known,
+            "unknown" => StepState::Unknown,
+            "fail" => StepState::Fail,
+            other => {
+                eprintln!("--state value '{other}' must be known, unknown or fail");
+                return ExitCode::from(2);
+            }
+        };
+        if !network.trackers.iter().any(|t| t.id == id) {
+            eprintln!("--state tracker '{id}' not in network");
+            return ExitCode::from(2);
+        }
+        states.insert(id.to_string(), state);
+    }
+    let (steps, stop) = match traverse(&network, &states) {
+        Ok(r) => r,
+        Err(e) => {
+            outln!("BLOCK: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let by_id: HashMap<&str, &Tracker> =
+        network.trackers.iter().map(|t| (t.id.as_str(), t)).collect();
+    outln!("Request: {request}");
+    outln!("Topic: {} | Tool: {}", network.topic, network.tool);
+    for (i, step) in steps.iter().enumerate() {
+        let tracker = by_id[step.tracker_id.as_str()];
+        let state_label = match step.state {
+            StepState::Known => "known",
+            StepState::Unknown => "unknown",
+            StepState::Fail => "fail",
+        };
+        outln!(
+            "{}. [{}] ({}) {}",
+            i + 1,
+            tracker.id,
+            state_label,
+            tracker.question
+        );
+        outln!("   criteria: {}", tracker.criteria);
+        match step.state {
+            StepState::Known => outln!("   then: {}", tracker.action_then),
+            _ => outln!("   else: {}", tracker.action_else),
+        }
+        outln!("   verifier: {}", tracker.verifier);
+        outln!("   fallback: {}", tracker.fallback);
+        if !tracker.evidence_images.is_empty() {
+            outln!("   evidence_images: {}", tracker.evidence_images.join("; "));
+        }
+        outln!(
+            "   proof_level: {} error_probability: {:.2} confidence: {:.2}",
+            tracker.proof_level,
+            tracker.effective_error_probability(),
+            tracker.effective_confidence()
+        );
+        if !tracker.children.is_empty() {
+            outln!(
+                "   composite children: {} (descendants: {})",
+                tracker.children.join(", "),
+                descendants(&network, &tracker.id).join(", ")
+            );
+        }
     }
     if !network.banned_paths.is_empty() {
-        println!("Banned paths: {}", network.banned_paths.join("; "));
+        outln!("Banned paths: {}", network.banned_paths.join("; "));
     }
+    for ban in active_bans(&network, now_epoch()) {
+        outln!(
+            "Active ban (durable ledger): {} — {}",
+            ban.path, ban.reason
+        );
+    }
+    outln!(
+        "Watchdog: hard fail after {}s without measurable progress",
+        network.watchdog.stall_threshold_secs
+    );
+    if !warnings.is_empty() {
+        outln!(
+            "Warnings (check gate owns these, {} total; first: {})",
+            warnings.len(),
+            warnings[0]
+        );
+    }
+    match stop {
+        Some(reason) => {
+            outln!("STOP: {reason}");
+            ExitCode::from(2)
+        }
+        None => ExitCode::SUCCESS,
+    }
+}
+
+fn save_network(path: &Path, network: &Network) -> Result<(), String> {
+    serde_json::to_string_pretty(network)
+        .map_err(|e| format!("cannot serialize network: {e}"))
+        .and_then(|s| {
+            fs::write(path, s).map_err(|e| format!("cannot write {}: {e}", path.display()))
+        })
+}
+
+fn cmd_ban(
+    path: &Path,
+    banned_path: &str,
+    reason: &str,
+    tracker: Option<String>,
+    ttl_secs: Option<u64>,
+    now: Option<u64>,
+) -> ExitCode {
+    if is_blank_or_todo(banned_path) || is_blank_or_todo(reason) {
+        eprintln!("ban requires non-empty --path and --reason (sổ ban bền)");
+        return ExitCode::from(2);
+    }
+    let mut network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(id) = &tracker {
+        if !network.trackers.iter().any(|t| &t.id == id) {
+            eprintln!("tracker '{id}' not in network");
+            return ExitCode::from(2);
+        }
+    }
+    let banned_at = now.unwrap_or_else(now_epoch);
+    network.ban_ledger.push(BanRecord {
+        path: banned_path.to_string(),
+        tracker: tracker.unwrap_or_default(),
+        reason: reason.to_string(),
+        banned_at,
+        expires_at: ttl_secs.map(|ttl| banned_at + ttl),
+    });
+    match save_network(path, &network) {
+        Ok(()) => {
+            outln!(
+                "banned '{}' in durable ledger ({} entries, persisted in {})",
+                banned_path,
+                network.ban_ledger.len(),
+                path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn cmd_bans(path: &Path, now: Option<u64>) -> ExitCode {
+    let network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let now = now.unwrap_or_else(now_epoch);
+    let mut active = 0;
+    for ban in &network.ban_ledger {
+        let state = if ban.is_active(now) {
+            active += 1;
+            "ACTIVE"
+        } else {
+            "expired"
+        };
+        outln!(
+            "[{state}] {} tracker={} banned_at={} expires_at={} reason={}",
+            ban.path,
+            if ban.tracker.is_empty() { "-" } else { &ban.tracker },
+            ban.banned_at,
+            ban.expires_at
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "never".into()),
+            ban.reason
+        );
+    }
+    outln!(
+        "ban ledger: {} entries, {active} active (durable across runs)",
+        network.ban_ledger.len()
+    );
     ExitCode::SUCCESS
+}
+
+fn cmd_watchdog(path: &Path, since_progress_secs: u64, threshold: Option<u64>) -> ExitCode {
+    let network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let problems = watchdog_check(&network, since_progress_secs, threshold);
+    print_verdict(
+        serde_json::json!({
+            "since_progress_secs": since_progress_secs,
+            "stall_threshold_secs": threshold.unwrap_or(network.watchdog.stall_threshold_secs),
+        }),
+        &problems,
+    )
 }
 
 fn main() -> ExitCode {
@@ -293,6 +1408,412 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Init { topic, team, tool, out } => cmd_init(topic, team, tool, out),
         Command::Check { network } => cmd_check(&network),
-        Command::Plan { network, request } => cmd_plan(&network, &request),
+        Command::CoCheck {
+            network,
+            input,
+            require_all,
+        } => cmd_co_check(&network, &input, require_all),
+        Command::RecordFail {
+            network,
+            tracker,
+            cause,
+            relearned,
+        } => cmd_record_fail(&network, &tracker, &cause, &relearned),
+        Command::Reverify {
+            network,
+            second_check,
+        } => cmd_reverify(&network, &second_check),
+        Command::Plan {
+            network,
+            request,
+            state,
+        } => cmd_plan(&network, &request, &state),
+        Command::Ban {
+            network,
+            path,
+            reason,
+            tracker,
+            ttl_secs,
+            now,
+        } => cmd_ban(&network, &path, &reason, tracker, ttl_secs, now),
+        Command::Bans { network, now } => cmd_bans(&network, now),
+        Command::Watchdog {
+            network,
+            since_progress_secs,
+            threshold_secs,
+        } => cmd_watchdog(&network, since_progress_secs, threshold_secs),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tracker(id: &str, next: &str) -> Tracker {
+        Tracker {
+            id: id.into(),
+            question: "q?".into(),
+            criteria: "đo được >= 1".into(),
+            action_then: "then".into(),
+            action_else: "else".into(),
+            verifier: "ảnh thật".into(),
+            fallback: "cấm đường cũ".into(),
+            next: next.into(),
+            source_refs: vec!["nguồn".into()],
+            evidence_images: vec!["evidence/frame.png".into()],
+            proof_level: 2,
+            error_probability: None,
+            fail_history: Vec::new(),
+            children: Vec::new(),
+            confidence: None,
+            field_confidence: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn complete_network() -> Network {
+        let trackers: Vec<Tracker> = ROOTS
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| {
+                let next = ROOTS.get(i + 1).map(|r| r.0).unwrap_or("done");
+                tracker(id, next)
+            })
+            .collect();
+        Network {
+            topic: "t".into(),
+            team: "team".into(),
+            tool: "tool".into(),
+            sources: vec!["nguồn".into()],
+            trackers,
+            first_real_task: FirstRealTask {
+                request: "việc thật".into(),
+                evidence: "ảnh bằng chứng".into(),
+                verdict: "PASS".into(),
+            },
+            episodes: Vec::new(),
+            banned_paths: Vec::new(),
+            ban_ledger: Vec::new(),
+            watchdog: WatchdogConfig::default(),
+        }
+    }
+
+    fn has(problems: &[String], needle: &str) -> bool {
+        problems.iter().any(|p| p.contains(needle))
+    }
+
+    #[test]
+    fn complete_network_passes() {
+        assert!(validate(&complete_network()).is_empty());
+    }
+
+    #[test]
+    fn missing_evidence_image_blocks() {
+        let mut n = complete_network();
+        n.trackers[0].evidence_images.clear();
+        assert!(has(&validate(&n), "evidence_images"));
+        n.trackers[0].evidence_images = vec!["TODO hình".into()];
+        assert!(has(&validate(&n), "evidence_images"));
+    }
+
+    #[test]
+    fn first_task_block_verdict_blocks() {
+        let mut n = complete_network();
+        n.first_real_task.verdict = "BLOCK".into();
+        assert!(has(&validate(&n), "verdict is BLOCK"));
+    }
+
+    #[test]
+    fn duplicate_id_and_cycle_block() {
+        let mut n = complete_network();
+        n.trackers[1].id = n.trackers[0].id.clone();
+        assert!(has(&validate(&n), "duplicate tracker id"));
+        let mut n = complete_network();
+        let last = n.trackers.len() - 1;
+        n.trackers[last].next = n.trackers[0].id.clone();
+        assert!(has(&validate(&n), "cycle"));
+    }
+
+    #[test]
+    fn proof_and_error_probability_ranges_block() {
+        let mut n = complete_network();
+        n.trackers[0].proof_level = 0;
+        assert!(has(&validate(&n), "proof_level 0"));
+        n.trackers[0].proof_level = 9;
+        assert!(has(&validate(&n), "out of range"));
+        n.trackers[0].proof_level = 2;
+        n.trackers[0].error_probability = Some(1.5);
+        assert!(has(&validate(&n), "error_probability"));
+    }
+
+    #[test]
+    fn incomplete_fail_history_blocks() {
+        let mut n = complete_network();
+        n.trackers[0].fail_history.push(FailRecord {
+            at: "1".into(),
+            cause: String::new(),
+            relearned: String::new(),
+        });
+        let problems = validate(&n);
+        assert!(has(&problems, "missing cause"));
+        assert!(has(&problems, "missing relearned"));
+    }
+
+    fn result(tracker: &str, verdict: &str) -> CoCheckResult {
+        CoCheckResult {
+            tracker: tracker.into(),
+            verdict: verdict.into(),
+            evidence: "ảnh thật".into(),
+            cause: String::new(),
+            relearned: String::new(),
+            second_check: false,
+            action: String::new(),
+        }
+    }
+
+    #[test]
+    fn co_check_all_pass_simultaneously() {
+        let n = complete_network();
+        let input = CoCheckInput {
+            input: "input".into(),
+            results: vec![result("goal_context", "PASS"), result("verification", "PASS")],
+        };
+        assert!(co_check(&n, &input, false).is_empty());
+    }
+
+    #[test]
+    fn co_check_one_fail_blocks_all_without_compensation() {
+        let n = complete_network();
+        let mut fail = result("verification", "FAIL");
+        fail.cause = "nguyên nhân gốc".into();
+        fail.relearned = "kiến thức học lại".into();
+        let input = CoCheckInput {
+            input: "input".into(),
+            results: vec![result("goal_context", "PASS"), fail],
+        };
+        let problems = co_check(&n, &input, false);
+        assert!(has(&problems, "FAIL blocks the whole input"));
+        assert!(!has(&problems, "without root cause"));
+    }
+
+    #[test]
+    fn co_check_fail_without_cause_and_relearned_blocks() {
+        let n = complete_network();
+        let input = CoCheckInput {
+            input: "input".into(),
+            results: vec![result("verification", "FAIL")],
+        };
+        let problems = co_check(&n, &input, false);
+        assert!(has(&problems, "without root cause"));
+        assert!(has(&problems, "without relearned knowledge"));
+    }
+
+    #[test]
+    fn co_check_unknown_and_require_all_block() {
+        let n = complete_network();
+        let input = CoCheckInput {
+            input: "input".into(),
+            results: vec![result("goal_context", "UNKNOWN")],
+        };
+        let problems = co_check(&n, &input, true);
+        assert!(has(&problems, "UNKNOWN blocks"));
+        assert!(has(&problems, "require-all"));
+    }
+
+    #[test]
+    fn low_proof_tracker_needs_second_check() {
+        let mut n = complete_network();
+        n.trackers[0].proof_level = 1;
+        let input = CoCheckInput {
+            input: "input".into(),
+            results: vec![result("goal_context", "PASS")],
+        };
+        assert!(has(&co_check(&n, &input, false), "second independent check"));
+        let mut checked = result("goal_context", "PASS");
+        checked.second_check = true;
+        let input = CoCheckInput {
+            input: "input".into(),
+            results: vec![checked],
+        };
+        assert!(co_check(&n, &input, false).is_empty());
+        // Reverify gate agrees.
+        assert!(has(&reverify(&n, &HashSet::new()), "second independent check"));
+        let done: HashSet<String> = ["goal_context".to_string()].into_iter().collect();
+        assert!(reverify(&n, &done).is_empty());
+    }
+
+    #[test]
+    fn error_probability_derived_from_proof_and_fails() {
+        let mut t = tracker("x", "done");
+        assert!((t.effective_error_probability() - 0.15).abs() < 1e-9);
+        t.fail_history.push(FailRecord {
+            at: "1".into(),
+            cause: "c".into(),
+            relearned: "r".into(),
+        });
+        t.fail_history.push(FailRecord {
+            at: "2".into(),
+            cause: "c".into(),
+            relearned: "r".into(),
+        });
+        assert!((t.effective_error_probability() - 0.25).abs() < 1e-9);
+        assert!(t.needs_second_check());
+        t.error_probability = Some(0.01);
+        assert!(!t.needs_second_check());
+    }
+
+    #[test]
+    fn plan_traverses_graph_and_stops_on_unknown_or_fail() {
+        let n = complete_network();
+        let (steps, stop) = traverse(&n, &HashMap::new()).unwrap();
+        assert_eq!(steps.len(), ROOTS.len());
+        assert!(stop.is_none());
+
+        let mut states = HashMap::new();
+        states.insert("observe_state".to_string(), StepState::Unknown);
+        let (steps, stop) = traverse(&n, &states).unwrap();
+        assert_eq!(steps.len(), 3);
+        assert!(stop.unwrap().contains("UNKNOWN"));
+
+        let mut states = HashMap::new();
+        states.insert("verification".to_string(), StepState::Fail);
+        let (_, stop) = traverse(&n, &states).unwrap();
+        assert!(stop.unwrap().contains("record-fail"));
+    }
+
+    #[test]
+    fn plan_detects_cycle() {
+        let mut n = complete_network();
+        let last = n.trackers.len() - 1;
+        n.trackers[last].next = n.trackers[0].id.clone();
+        assert!(traverse(&n, &HashMap::new()).is_err());
+    }
+
+    #[test]
+    fn composite_children_validated_and_nested_co_check() {
+        let mut n = complete_network();
+        // goal_context is a big tracker containing two components, one of
+        // which itself contains a nested component.
+        n.trackers[0].children = vec!["observe_state".into(), "verification".into()];
+        n.trackers[2].children = vec!["domain_decision".into()];
+        assert!(validate(&n).is_empty());
+        assert_eq!(composite_depth(&n), 2);
+        assert_eq!(descendants(&n, "goal_context").len(), 3);
+
+        // Parent PASS alone does not substitute for nested components.
+        let input = CoCheckInput {
+            input: "i".into(),
+            results: vec![result("goal_context", "PASS")],
+        };
+        let problems = co_check(&n, &input, false);
+        assert!(has(&problems, "nested component observe_state"));
+        assert!(has(&problems, "nested component domain_decision"));
+
+        // All nested components PASS simultaneously = PASS.
+        let input = CoCheckInput {
+            input: "i".into(),
+            results: vec![
+                result("goal_context", "PASS"),
+                result("observe_state", "PASS"),
+                result("domain_decision", "PASS"),
+                result("verification", "PASS"),
+            ],
+        };
+        assert!(co_check(&n, &input, false).is_empty());
+
+        // Unknown child, self child and composite cycle all BLOCK.
+        n.trackers[0].children = vec!["khong_co".into()];
+        assert!(has(&validate(&n), "composite child 'khong_co'"));
+        n.trackers[0].children = vec!["goal_context".into()];
+        assert!(has(&validate(&n), "composite child is itself"));
+        n.trackers[0].children = vec!["observe_state".into()];
+        n.trackers[2].children = vec!["goal_context".into()];
+        assert!(has(&validate(&n), "composite cycle"));
+    }
+
+    #[test]
+    fn field_confidence_caps_tracker_trust() {
+        let mut n = complete_network();
+        // Tracker proof 2, error 0.15 -> base confidence 0.85, trusted.
+        assert!(!n.trackers[0].needs_second_check());
+        // One weak field (verifier detector 0.62) caps the whole tracker.
+        n.trackers[0]
+            .field_confidence
+            .insert("verifier".into(), 0.62);
+        assert!((n.trackers[0].effective_confidence() - 0.62).abs() < 1e-9);
+        assert!(n.trackers[0].needs_second_check());
+        let input = CoCheckInput {
+            input: "i".into(),
+            results: vec![result("goal_context", "PASS")],
+        };
+        assert!(has(&co_check(&n, &input, false), "second independent check"));
+        // Declared tracker confidence also caps; bad keys/ranges BLOCK.
+        n.trackers[0].field_confidence.clear();
+        n.trackers[0].confidence = Some(0.5);
+        assert!(n.trackers[0].needs_second_check());
+        n.trackers[0].confidence = Some(1.5);
+        assert!(has(&validate(&n), "confidence 1.5 out of range"));
+        n.trackers[0].confidence = None;
+        n.trackers[0]
+            .field_confidence
+            .insert("truong_la".into(), 0.9);
+        assert!(has(&validate(&n), "not a data field"));
+    }
+
+    #[test]
+    fn watchdog_hard_fails_past_stall_threshold() {
+        let n = complete_network();
+        assert!(watchdog_check(&n, 599, None).is_empty());
+        assert!(watchdog_check(&n, 600, None).is_empty());
+        let problems = watchdog_check(&n, 601, None);
+        assert!(has(&problems, "watchdog HARD FAIL"));
+        // Network-configured threshold wins; explicit override wins more.
+        let mut n = complete_network();
+        n.watchdog.stall_threshold_secs = 60;
+        assert!(has(&watchdog_check(&n, 61, None), "HARD FAIL"));
+        assert!(watchdog_check(&n, 61, Some(3600)).is_empty());
+        n.watchdog.stall_threshold_secs = 0;
+        assert!(has(&validate(&n), "stall_threshold_secs"));
+    }
+
+    #[test]
+    fn durable_ban_ledger_persists_and_blocks_action() {
+        let mut n = complete_network();
+        n.ban_ledger.push(BanRecord {
+            path: "sinh-logo-tu-do".into(),
+            tracker: "tool_execution".into(),
+            reason: "sinh tự do sai logo chuẩn".into(),
+            banned_at: 100,
+            expires_at: None,
+        });
+        n.ban_ledger.push(BanRecord {
+            path: "duong-cu".into(),
+            tracker: String::new(),
+            reason: "đã hết hạn".into(),
+            banned_at: 100,
+            expires_at: Some(200),
+        });
+        assert!(validate(&n).is_empty());
+        // Survives a serialize/deserialize round-trip (across runs).
+        let text = serde_json::to_string(&n).unwrap();
+        let back: Network = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.ban_ledger.len(), 2);
+        assert_eq!(active_bans(&back, 300).len(), 1);
+        assert_eq!(active_bans(&back, 150).len(), 2);
+
+        // Taking a banned action blocks co-check.
+        let mut r = result("tool_execution", "PASS");
+        r.action = "sinh-logo-tu-do".into();
+        let input = CoCheckInput {
+            input: "i".into(),
+            results: vec![r],
+        };
+        assert!(has(&co_check(&n, &input, false), "durable ban ledger"));
+
+        // Incomplete ledger entries BLOCK validation.
+        n.ban_ledger[0].reason.clear();
+        assert!(has(&validate(&n), "missing reason"));
+        n.ban_ledger[0].reason = "x".into();
+        n.ban_ledger[0].expires_at = Some(50);
+        assert!(has(&validate(&n), "expires_at must be after"));
     }
 }
