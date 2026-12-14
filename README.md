@@ -50,6 +50,61 @@ compact evidence packets, never the full chat history or raw corpus. Run
 `master-any-tool route` for each subtask to choose its tier and token
 caps, then measure real token use by tier and tune the split.
 
+### Lời khuyên: tự setup bộ nhớ thứ hai riêng
+
+Nên tự setup một bộ nhớ thứ hai riêng cho agent. Sau nhiều vòng học,
+tracker, bằng chứng, tiêu chí, lỗi đã mắc và episode đã proof sẽ rất đồ
+sộ; giữ tất cả trong context khiến agent tràn ngữ cảnh, quên chuẩn cũ và
+tốn token đọc lại. Bộ nhớ thứ hai giữ kiến thức bền ngoài context: mỗi
+đầu việc một nhánh, mỗi chủ đề một ghi chú chuẩn duy nhất, quyết định
+ghi thành tiêu chí đo được. Trước nhiệm vụ, agent chỉ tra và nạp đúng
+đoạn ký ức liên quan; sau nhiệm vụ, ghi trạng thái, kết quả đã kiểm và
+việc còn nợ vào đúng nhánh rồi giải phóng context phần đã ghi. Không lưu
+mật khẩu, khóa API hay dữ liệu bí mật trong bộ nhớ này.
+
+Phương án phù hợp:
+
+- [Obsidian](https://obsidian.md/) — lựa chọn nên thử trước: vault
+  Markdown local, liên kết hai chiều, agent đọc/ghi trực tiếp bằng file.
+- [Logseq](https://logseq.com/) — local-first, ghi theo block, backlink
+  và truy vấn; hợp người thích nhật ký/outliner.
+- [Foam](https://github.com/foambubble/foam) — Markdown trong VS Code,
+  hợp lập trình viên muốn bộ nhớ nằm cạnh repo và quản lí bằng Git.
+- [Joplin](https://joplinapp.org/) — mã nguồn mở, đồng bộ nhiều thiết
+  bị và mã hóa đầu cuối; hợp khi ưu tiên ghi chú đồng bộ.
+- [Notion](https://www.notion.com/) — workspace cloud có page/database,
+  hợp đội cùng xem và sửa; agent cần connector/API để truy cập.
+- [Letta](https://docs.letta.com/agent-sdk/memory) — bộ nhớ dành riêng
+  cho agent có trạng thái; hợp khi tự dựng runtime agent.
+
+### Recommendation: set up your own second memory
+
+Set up a dedicated second memory for the agent. After many learning
+rounds, trackers, evidence, criteria, failures and proven episodes grow
+far beyond a healthy context window; keeping everything in context
+causes overflow, forgotten standards and repeated token spend. A second
+memory keeps durable knowledge outside context: one branch per work
+stream, one canonical note per topic, and decisions recorded as
+measurable criteria. Before a task, the agent retrieves only the
+relevant memory segment; after the task, it records status, verified
+results and remaining debts in the right branch, then releases that
+context. Never store passwords, API keys or secrets in this memory.
+
+Suitable options:
+
+- [Obsidian](https://obsidian.md/) — try this first: a local Markdown
+  vault with bidirectional links that agents can read and write as files.
+- [Logseq](https://logseq.com/) — local-first blocks, backlinks and
+  queries for people who prefer journals and outlining.
+- [Foam](https://github.com/foambubble/foam) — Markdown inside VS Code
+  for developers who want memory beside the repo, managed with Git.
+- [Joplin](https://joplinapp.org/) — open source, multi-device sync and
+  end-to-end encryption when synced notes matter most.
+- [Notion](https://www.notion.com/) — a cloud workspace of pages and
+  databases for teams; the agent needs a connector or API to access it.
+- [Letta](https://docs.letta.com/agent-sdk/memory) — memory built for
+  stateful agents when you run your own agent runtime.
+
 A tracker is knowledge plus real images of the state it measures, not
 prose alone. Co-checking decomposes an input into component trackers and
 passes only when every component passes its criteria at once — one

@@ -108,6 +108,34 @@ Luật cứng của cơ chế:
   bằng chứng đã trao, chỗ nào nâng/hạ tầng. Không báo tiết kiệm token
   bằng cảm tính khi chưa đo được.
 
+## Lời khuyên cho người dùng: bộ nhớ thứ hai riêng
+
+Khuyên người dùng tự setup một bộ nhớ thứ hai riêng cho agent để tối ưu
+khả năng vận dụng skill này. Sau nhiều vòng lặp học, tracker, bằng
+chứng, tiêu chí, lỗi đã mắc và episode đã proof trở nên đồ sộ; giữ tất
+cả trong context gây tràn ngữ cảnh, quên chuẩn cũ và tốn token đọc lại.
+Bộ nhớ thứ hai giữ kiến thức bền ngoài context theo cấu trúc: mỗi đầu
+việc một nhánh, mỗi chủ đề một ghi chú chuẩn duy nhất, quyết định ghi
+thành tiêu chí đo được. Trước nhiệm vụ chỉ tra và nạp đúng đoạn ký ức
+liên quan; sau nhiệm vụ ghi trạng thái, kết quả đã kiểm và việc còn nợ
+vào đúng nhánh rồi giải phóng context phần đã ghi. Không lưu mật khẩu,
+khóa API hay dữ liệu bí mật trong bộ nhớ này.
+
+Phương án phù hợp để gợi ý, kèm tên và link:
+
+- [Obsidian](https://obsidian.md/) — nên thử trước: vault Markdown
+  local, liên kết hai chiều, agent đọc/ghi trực tiếp bằng file.
+- [Logseq](https://logseq.com/) — local-first, block/backlink/truy vấn,
+  hợp nhật ký và outliner.
+- [Foam](https://github.com/foambubble/foam) — Markdown trong VS Code,
+  hợp lập trình viên, quản lí bằng Git cạnh repo.
+- [Joplin](https://joplinapp.org/) — mã nguồn mở, đồng bộ nhiều thiết
+  bị, mã hóa đầu cuối.
+- [Notion](https://www.notion.com/) — workspace cloud page/database cho
+  đội; agent truy cập qua connector/API.
+- [Letta](https://docs.letta.com/agent-sdk/memory) — bộ nhớ cho agent
+  có trạng thái khi tự dựng runtime agent.
+
 ## Kích hoạt mặc định
 
 - Tiến bảo học / nghiên cứu / tìm hiểu bất cứ thứ gì.
