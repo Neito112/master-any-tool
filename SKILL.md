@@ -67,6 +67,47 @@ Nguồn dạy kiến thức (sách, tài liệu, khóa học, chuẩn ngành, vi
   Đổi công cụ không đổi mạng suy luận; chỉ thay action executor + verifier
   của công cụ đó.
 
+## Lưu ý token và phân chia model vận hành
+
+Agent khi học rất tập trung, dễ đọc lan, suy luận lặp và tiêu tốn rất
+nhiều token. Vì vậy không giao cả vòng học cho một model suy luận mạnh.
+Trước khi học, bóc việc thành từng việc con và chạy
+`master-any-tool route` cho từng việc con. Ba tầng vận hành:
+
+| Tầng | Model | Việc được làm | Ngân sách mặc định |
+|---|---|---|---:|
+| `scout` | model nhẹ/rẻ nhất, hoặc chỉ search/tool | tìm nguồn, tải, trích đoạn, phân loại, khử trùng, kiểm kê | 55% vòng học, mỗi gói tối đa 12k token vào / 1,5k ra |
+| `standard` | model cân bằng | biến gói bằng chứng thành tracker ứng viên, code thường, bản nháp, chạy test | 25%, mỗi gói tối đa 32k vào / 4k ra |
+| `deep` | model suy luận mạnh nhất | khóa tiêu chí, phân xử nguồn mâu thuẫn, tìm nguyên nhân gốc, phán quyết cuối | 20% dự trữ, mỗi gói tối đa 48k vào / 6k ra |
+
+Luật cứng của cơ chế:
+
+- Tìm kiếm/trích xuất/phân loại là việc nhẹ kể cả khi lĩnh vực mới. Chỉ
+  nâng tầng khi chính việc con phải quyết tiêu chí/kiến trúc, hậu quả
+  cao, nguồn mâu thuẫn, hoặc độ tin dưới 0,80.
+- Các tầng chỉ trao nhau **gói bằng chứng gọn**: câu hỏi hẹp, nguồn,
+  đoạn trích đúng chỗ, mã bằng chứng, độ tin, unknown/conflict. Không
+  tầng nào nhận toàn bộ lịch sử chat hay kho tài liệu thô; model sâu
+  càng không được dùng để đọc hàng loạt tài liệu.
+- Scout không phán quyết cuối, không tự bịa tiêu chí; gặp mâu thuẫn thì
+  ghi conflict và nâng đúng câu hỏi đó. Standard không tự đổi tiêu chí
+  đã khóa, không tìm lại bằng chứng đã có trong gói.
+- Deep xong phải trả quyết định + tiêu chí đo được + verifier +
+  fallback + danh sách kiểm, rồi việc thực thi **hạ tầng** về
+  scout/standard. Deep không làm tìm kiếm hàng loạt, định dạng hay việc
+  thường.
+- Chấm mỗi việc con 0–3 cho mơ hồ, mới lạ, hậu quả, mâu thuẫn. Tool
+  `route` quyết tầng và trần token; hai lần thử không tiến triển đo
+  được thì nâng tầng hoặc dừng sửa hệ thống, không mài tiếp cùng tầng.
+- Nơi runtime chọn được model thì ánh xạ ba vai `scout-light`,
+  `builder-standard`, `reasoner-deep` vào model thật. Nơi không chọn
+  được model thì vẫn giữ nguyên phân chia việc, gói bằng chứng và trần
+  token, đồng thời dùng search/tool/script cho phần scout thay vì bắt
+  agent suy luận đọc thay.
+- Báo cáo vòng học nêu phân bổ thật: việc nào scout/standard/deep, gói
+  bằng chứng đã trao, chỗ nào nâng/hạ tầng. Không báo tiết kiệm token
+  bằng cảm tính khi chưa đo được.
+
 ## Kích hoạt mặc định
 
 - Tiến bảo học / nghiên cứu / tìm hiểu bất cứ thứ gì.
@@ -83,10 +124,18 @@ quyết cổng của skill này bị trả lại.
 1. **Tra bộ nhớ trước.** `brain.py --chat <đội> search <từ khóa>` +
    `impact.py <mục> --chat <đội>`. Đã có mạng/episode đã proof thì dùng
    lại, chỉ bổ sung phần thiếu. Nêu ghi chú đã đọc trong báo cáo.
-2. **Đọc nguồn dạy kiến thức thật.** Ưu tiên nguồn gốc/chuẩn ngành/tài liệu
-   dạy bài bản hơn bài tóm tắt. Ghi nguồn vào ghi chú chuẩn của nhánh:
-   nguồn nào dạy tracker nào. Không nguồn là chưa học.
-3. **Chưng cất mạng tracker.** Mỗi tracker bắt buộc có:
+2. **Phân chia model và ngân sách token.** Bóc vòng học thành việc con,
+   chấm mơ hồ/mới lạ/hậu quả/mâu thuẫn 0–3, chạy
+   `master-any-tool route --task <việc> --kind
+   search|extract|classify|transform|execute|verify|reason ...` cho
+   từng việc. Tìm/trích/phân loại đi scout; dựng tracker/code thường đi
+   standard; chỉ quyết định khó, mâu thuẫn và phán quyết cuối đi deep.
+3. **Đọc nguồn dạy kiến thức thật bằng tầng scout.** Ưu tiên nguồn
+   gốc/chuẩn ngành/tài liệu dạy bài bản hơn bài tóm tắt. Scout trả gói
+   bằng chứng gọn, không chuyển kho tài liệu thô lên tầng trên. Ghi nguồn
+   vào ghi chú chuẩn của nhánh: nguồn nào dạy tracker nào. Không nguồn
+   là chưa học.
+4. **Chưng cất mạng tracker.** Mỗi tracker bắt buộc có:
    - câu hỏi quan sát được trên việc thật;
    - tiêu chí đo được để phân known / unknown / fail;
    - action then (đạt) và action else (chưa đạt) gắn thao tác công cụ;
@@ -105,13 +154,13 @@ quyết cổng của skill này bị trả lại.
    Gốc ngang hàng tối thiểu: mục tiêu/ngữ cảnh dùng, nguồn/chuẩn khóa,
    quan sát trạng thái, quyết định chuyên môn của lĩnh vực, thực thi công
    cụ, kiểm chứng, lỗi/fallback, episode. Lĩnh vực tự thêm gốc chuyên môn.
-4. **Khởi tạo và kiểm mạng bằng tool.**
+5. **Khởi tạo và kiểm mạng bằng tool.**
    `master-any-tool init --topic <chủ đề> --team <đội> --tool <công cụ> --out <thư mục>`
    rồi điền `network.json` từ nguồn đã đọc.
    `master-any-tool check --network <network.json>` — thiếu nguồn, tiêu
    chí, verifier, fallback, hình ảnh thật, proof, hoặc việc thật đầu tiên
    chưa PASS là BLOCK (exit 2). Id trùng và chu trình đồ thị cũng BLOCK.
-5. **Chạy mạng trên việc thật đầu tiên.** Dùng
+6. **Chạy mạng trên việc thật đầu tiên.** Dùng
    `master-any-tool plan --network <network.json> --request "<yêu cầu>"
    --state <tracker>=known|unknown|fail` duyệt đồ thị theo trạng thái:
    known đi nhánh then, unknown/fail dừng đúng tracker đó với nhánh else.
@@ -141,15 +190,17 @@ quyết cổng của skill này bị trả lại.
    - Watchdog tiến triển: `master-any-tool watchdog --network
      <network.json> --since-progress-secs <n>` — quá ngưỡng là HARD
      FAIL, dừng sửa hệ thống, không mài tiếp.
-6. **Lưu episode và ghi bộ nhớ.** Đường đã proof, lỗi đã mắc, đường bị cấm
+7. **Lưu episode và ghi bộ nhớ.** Đường đã proof, lỗi đã mắc, đường bị cấm
    ghi vào ghi chú chuẩn của nhánh ngay trong vòng; brain search gọi lại
    được; nén ngữ cảnh sau khi ghi.
-7. **Báo cáo** nêu: nguồn đã đọc, số tracker/action/verifier đã dựng thật
-   (không tính lý thuyết), đường đi trên việc thật, bằng chứng verifier,
-   phán quyết cổng, còn unknown/nợ gì.
+8. **Báo cáo** nêu: phân bổ scout/standard/deep và chỗ nâng/hạ tầng,
+   nguồn đã đọc, số tracker/action/verifier đã dựng thật (không tính lý
+   thuyết), đường đi trên việc thật, bằng chứng verifier, phán quyết
+   cổng, còn unknown/nợ gì.
 
 ## Cổng kiểm trước khi báo đã học
 
+- [ ] Việc con đã route scout/standard/deep, trần token và gói bằng chứng đúng tầng
 - [ ] Nguồn dạy kiến thức thật đã đọc, gắn từng tracker
 - [ ] Mọi tracker có tiêu chí đo được, action then/else, verifier, fallback
 - [ ] Mọi tracker kèm hình ảnh thật của trạng thái nó đo
@@ -212,3 +263,11 @@ triển đo được là HARD FAIL. Sổ ban bền `ban_ledger` nằm trong
 network.json qua các lần chạy, action bị cấm còn hiệu lực là BLOCK ở
 đồng kiểm. Test tự động phủ composite lồng, confidence từng trường,
 watchdog và sổ ban bền.
+
+Phân chia model/token 14/12/2026 (v0.5.0, Tiến lệnh 08:09): thêm lệnh
+`route`. Việc tìm/trích/phân loại hậu quả thấp đi scout kể cả lĩnh vực
+mới; biến bằng chứng thành tracker/code thường đi standard; mâu thuẫn,
+hậu quả cao và phán quyết cuối mới đi deep. Ngân sách mặc định
+55/25/20, trần gói scout 12k/1,5k, standard 32k/4k, deep 48k/6k token
+vào/ra. Test tự động phủ ba tầng, trần ngân sách deep và điểm ngoài
+khoảng. Kiểm thật ba việc mẫu cho đúng scout/standard/deep.

@@ -29,6 +29,12 @@
 //!   threshold is a hard fail — stop and fix the system, don't grind.
 //! - Durable ban ledger (`ban_ledger`) persisted in network.json across
 //!   runs: banned paths stay banned until expiry, with reason recorded.
+//! - Model/token routing (Tiến 14/12/2026 08:09, v0.5.0): learning is
+//!   token-hungry, so light search/extraction goes to a scout tier,
+//!   transformation/execution to a standard tier, and only ambiguity,
+//!   conflict, high consequence or final judgement reaches deep reasoning.
+//!   Tiers exchange compact evidence packets, never the full history or
+//!   raw corpus.
 
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
@@ -193,6 +199,27 @@ enum Command {
         /// Override the network's stall threshold (seconds)
         #[arg(long)]
         threshold_secs: Option<u64>,
+    },
+    /// Route one learning subtask to scout / standard / deep reasoning.
+    /// Scores are 0..=3. Light search stays light; deep reasoning receives
+    /// only a compact evidence packet and a bounded token share.
+    Route {
+        #[arg(long)]
+        task: String,
+        /// search|extract|classify|transform|execute|verify|reason
+        #[arg(long)]
+        kind: String,
+        #[arg(long, default_value_t = 0)]
+        ambiguity: u8,
+        #[arg(long, default_value_t = 0)]
+        novelty: u8,
+        #[arg(long, default_value_t = 0)]
+        consequence: u8,
+        #[arg(long, default_value_t = 0)]
+        conflict: u8,
+        /// Total token budget for the whole learning round.
+        #[arg(long, default_value_t = 100_000)]
+        budget_tokens: u64,
     },
 }
 
@@ -1385,6 +1412,229 @@ fn cmd_bans(path: &Path, now: Option<u64>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteKind {
+    Search,
+    Extract,
+    Classify,
+    Transform,
+    Execute,
+    Verify,
+    Reason,
+}
+
+impl RouteKind {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value.to_ascii_lowercase().as_str() {
+            "search" => Ok(Self::Search),
+            "extract" => Ok(Self::Extract),
+            "classify" => Ok(Self::Classify),
+            "transform" => Ok(Self::Transform),
+            "execute" => Ok(Self::Execute),
+            "verify" => Ok(Self::Verify),
+            "reason" => Ok(Self::Reason),
+            _ => Err(format!(
+                "kind '{value}' invalid; use search|extract|classify|transform|execute|verify|reason"
+            )),
+        }
+    }
+
+    fn is_light(self) -> bool {
+        matches!(self, Self::Search | Self::Extract | Self::Classify)
+    }
+
+    fn base_score(self) -> u16 {
+        match self {
+            Self::Search | Self::Extract | Self::Classify => 0,
+            Self::Transform | Self::Execute => 2,
+            Self::Verify => 3,
+            Self::Reason => 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RouteInput {
+    task: String,
+    kind: RouteKind,
+    ambiguity: u8,
+    novelty: u8,
+    consequence: u8,
+    conflict: u8,
+    budget_tokens: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct RouteDecision {
+    task: String,
+    tier: &'static str,
+    model_role: &'static str,
+    score: u16,
+    budget_share_percent: u64,
+    max_input_tokens: u64,
+    max_output_tokens: u64,
+    receives: Vec<&'static str>,
+    allowed: Vec<&'static str>,
+    forbidden: Vec<&'static str>,
+    returns: Vec<&'static str>,
+    escalate_when: Vec<&'static str>,
+    deescalate_when: Vec<&'static str>,
+    stop_when: &'static str,
+}
+
+fn route_task(input: &RouteInput) -> Result<RouteDecision, String> {
+    for (name, value) in [
+        ("ambiguity", input.ambiguity),
+        ("novelty", input.novelty),
+        ("consequence", input.consequence),
+        ("conflict", input.conflict),
+    ] {
+        if value > 3 {
+            return Err(format!("{name}={value} out of range; use 0..=3"));
+        }
+    }
+    if input.budget_tokens < 3_000 {
+        return Err("budget_tokens below 3000; split the learning round or raise the budget".into());
+    }
+
+    let score = input.kind.base_score()
+        + u16::from(input.ambiguity)
+        + u16::from(input.novelty)
+        + u16::from(input.consequence)
+        + u16::from(input.conflict) * 2;
+
+    // Hard routing rules beat the score. Finding/extracting evidence is
+    // light work even in a novel field; it only stops being light when the
+    // subtask itself carries a consequential decision or conflicting
+    // evidence that must be judged.
+    let tier = if input.kind.is_light() && input.consequence <= 1 && input.conflict <= 1 {
+        "scout"
+    } else if (input.consequence == 3
+        && (matches!(input.kind, RouteKind::Reason | RouteKind::Verify)
+            || input.ambiguity >= 2
+            || input.conflict >= 2))
+        || (input.conflict >= 2 && matches!(input.kind, RouteKind::Reason | RouteKind::Verify))
+        || (u16::from(input.ambiguity) + u16::from(input.novelty) >= 5
+            && matches!(
+                input.kind,
+                RouteKind::Reason | RouteKind::Verify | RouteKind::Transform
+            ))
+        || score >= 11
+    {
+        "deep"
+    } else if score >= 4 || !input.kind.is_light() {
+        "standard"
+    } else {
+        "scout"
+    };
+
+    let (model_role, share, input_cap, output_cap) = match tier {
+        "scout" => ("scout-light: cheapest fast model or search/tool only", 55, 12_000, 1_500),
+        "standard" => ("builder-standard: balanced model", 25, 32_000, 4_000),
+        _ => ("reasoner-deep: strongest reasoning model", 20, 48_000, 6_000),
+    };
+    let share_total = input.budget_tokens * share / 100;
+    let capped_total = share_total.min(input_cap + output_cap);
+    let max_output_tokens = (capped_total * 15 / 100).min(output_cap).max(300);
+    let max_input_tokens = capped_total.saturating_sub(max_output_tokens).min(input_cap);
+
+    let (receives, allowed, forbidden, returns, stop_when) = match tier {
+        "scout" => (
+            vec!["one narrow question", "known-memory summary", "source constraints"],
+            vec![
+                "search, fetch, extract, classify, dedupe, inventory",
+                "quote only the relevant excerpt and attach source/evidence ids",
+            ],
+            vec![
+                "final judgement, architecture, criteria invention",
+                "reading the full chat history or raw corpus end to end",
+            ],
+            vec![
+                "evidence packet: source, excerpt, evidence id, confidence",
+                "unknowns and conflicts, without resolving them",
+            ],
+            "two independent primary sources agree, or every unknown/conflict is listed",
+        ),
+        "standard" => (
+            vec!["scout evidence packet", "locked criteria and template", "target artifact"],
+            vec![
+                "turn evidence into tracker candidates, routine code or drafts",
+                "run tools/tests and repair mechanical failures",
+            ],
+            vec![
+                "changing locked criteria or resolving source conflicts alone",
+                "re-searching evidence already present in the packet",
+            ],
+            vec![
+                "candidate artifact or tracker set",
+                "test/verifier evidence and remaining unknowns",
+            ],
+            "candidate passes mechanical checks, or one precise unknown remains",
+        ),
+        _ => (
+            vec![
+                "compact evidence packet, not raw corpus",
+                "the exact unknown/conflict/decision to judge",
+                "locked criteria, consequence and fallback options",
+            ],
+            vec![
+                "define criteria, resolve conflicts, root-cause and final judgement",
+                "write the checklist that sends execution back to scout/standard",
+            ],
+            vec![
+                "bulk search, extraction, formatting or routine execution",
+                "carrying the whole learning history in context",
+            ],
+            vec![
+                "decision with measurable criteria and fallback",
+                "bounded checklist for scout/standard execution",
+            ],
+            "decision, criteria, verifier and fallback are explicit",
+        ),
+    };
+
+    Ok(RouteDecision {
+        task: input.task.clone(),
+        tier,
+        model_role,
+        score,
+        budget_share_percent: share,
+        max_input_tokens,
+        max_output_tokens,
+        receives,
+        allowed,
+        forbidden,
+        returns,
+        escalate_when: vec![
+            "confidence below 0.80",
+            "primary sources conflict",
+            "the subtask starts deciding criteria, architecture or irreversible action",
+            "two attempts produce no measurable progress",
+        ],
+        deescalate_when: vec![
+            "deep reasoning has produced a checklist: execution returns to scout/standard",
+            "the remaining work is search, extraction, formatting or routine tool use",
+        ],
+        stop_when,
+    })
+}
+
+fn cmd_route(input: RouteInput) -> ExitCode {
+    match route_task(&input) {
+        Ok(decision) => {
+            outln!(
+                "{}",
+                serde_json::to_string_pretty(&decision).unwrap_or_else(|_| "{}".into())
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn cmd_watchdog(path: &Path, since_progress_secs: u64, threshold: Option<u64>) -> ExitCode {
     let network = match load_network(path) {
         Ok(n) => n,
@@ -1442,6 +1692,29 @@ fn main() -> ExitCode {
             since_progress_secs,
             threshold_secs,
         } => cmd_watchdog(&network, since_progress_secs, threshold_secs),
+        Command::Route {
+            task,
+            kind,
+            ambiguity,
+            novelty,
+            consequence,
+            conflict,
+            budget_tokens,
+        } => match RouteKind::parse(&kind) {
+            Ok(kind) => cmd_route(RouteInput {
+                task,
+                kind,
+                ambiguity,
+                novelty,
+                consequence,
+                conflict,
+                budget_tokens,
+            }),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        },
     }
 }
 
@@ -1815,5 +2088,68 @@ mod tests {
         n.ban_ledger[0].reason = "x".into();
         n.ban_ledger[0].expires_at = Some(50);
         assert!(has(&validate(&n), "expires_at must be after"));
+    }
+
+    fn route(kind: RouteKind, ambiguity: u8, novelty: u8, consequence: u8, conflict: u8) -> RouteDecision {
+        route_task(&RouteInput {
+            task: "việc học".into(),
+            kind,
+            ambiguity,
+            novelty,
+            consequence,
+            conflict,
+            budget_tokens: 100_000,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn light_search_stays_scout_even_when_novel() {
+        let d = route(RouteKind::Search, 1, 3, 1, 0);
+        assert_eq!(d.tier, "scout");
+        assert_eq!(d.budget_share_percent, 55);
+        assert!(d.max_input_tokens <= 12_000);
+        assert!(d.max_output_tokens <= 1_500);
+    }
+
+    #[test]
+    fn transformation_uses_standard_not_deep() {
+        let d = route(RouteKind::Transform, 1, 2, 1, 0);
+        assert_eq!(d.tier, "standard");
+        assert_eq!(d.budget_share_percent, 25);
+    }
+
+    #[test]
+    fn conflict_and_consequence_reach_deep_with_small_budget_share() {
+        let d = route(RouteKind::Reason, 2, 2, 3, 2);
+        assert_eq!(d.tier, "deep");
+        assert_eq!(d.budget_share_percent, 20);
+        assert!(d.max_input_tokens + d.max_output_tokens <= 20_000);
+        assert!(d.forbidden.iter().any(|x| x.contains("bulk search")));
+    }
+
+    #[test]
+    fn route_rejects_out_of_range_scores_and_tiny_budget() {
+        let bad_score = RouteInput {
+            task: "x".into(),
+            kind: RouteKind::Search,
+            ambiguity: 4,
+            novelty: 0,
+            consequence: 0,
+            conflict: 0,
+            budget_tokens: 100_000,
+        };
+        assert!(route_task(&bad_score).is_err());
+        let tiny_budget = RouteInput {
+            budget_tokens: 1_000,
+            ..bad_score.clone()
+        };
+        // Fix the score so the budget is the only defect.
+        let tiny_budget = RouteInput {
+            ambiguity: 0,
+            ..tiny_budget
+        };
+        assert!(route_task(&tiny_budget).is_err());
+        assert!(RouteKind::parse("research").is_err());
     }
 }

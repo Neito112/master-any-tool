@@ -24,6 +24,32 @@ the user can decide. Guessing instead of researching is a defect. A topic
 is not "learned" until the network has run on a first real task and the
 verifier passed on the real artifact.
 
+## Lưu ý cho người dùng / Note for users
+
+Agent khi học rất tập trung và có thể tiêu tốn rất nhiều token nếu một
+model suy luận mạnh phải tự tìm kiếm, đọc hàng loạt tài liệu, dựng mạng
+và phán quyết trong cùng một vòng. Hãy phân chia vận hành trước khi học:
+việc nhẹ tìm kiếm/trích xuất/phân loại giao cho model nhẹ hoặc search/tool
+(`scout`), việc biến bằng chứng thành tracker/code thường giao cho model
+cân bằng (`standard`), và chỉ dành model suy luận mạnh (`deep`) cho khóa
+tiêu chí, phân xử mâu thuẫn, tìm nguyên nhân gốc và phán quyết cuối.
+Ngân sách mặc định là 55/25/20. Các tầng chỉ trao nhau gói bằng chứng
+gọn, không trao toàn bộ lịch sử chat hay kho tài liệu thô. Chạy
+`master-any-tool route` cho từng việc con để quyết tầng và trần token;
+đo token thật theo tầng rồi hiệu chỉnh tỉ lệ theo số liệu của bạn.
+
+When learning, an agent can consume a large number of tokens if one
+strong reasoning model searches, reads bulk material, builds the network
+and judges the result in a single pass. Route the work first: light
+search/extraction/classification goes to a light model or search/tool
+(`scout`), evidence-to-tracker work and routine code go to a balanced
+model (`standard`), and the strongest reasoning model (`deep`) is
+reserved for locking criteria, resolving conflicts, root-causing failures
+and final judgement. The default budget split is 55/25/20. Tiers exchange
+compact evidence packets, never the full chat history or raw corpus. Run
+`master-any-tool route` for each subtask to choose its tier and token
+caps, then measure real token use by tier and tune the split.
+
 A tracker is knowledge plus real images of the state it measures, not
 prose alone. Co-checking decomposes an input into component trackers and
 passes only when every component passes its criteria at once — one
@@ -45,9 +71,27 @@ Changing tools does not change the reasoning network. Image generation,
 drawing software, Blender, code, browsers, games, spreadsheets — only the
 action executor and its verifier change.
 
+Learning is token-hungry, so work is routed by tier: `scout` (cheapest
+fast model or search/tool only) finds and extracts evidence, `standard`
+turns evidence packets into trackers, routine code and drafts, and
+`deep` (strongest reasoning) only locks criteria, resolves conflicts,
+root-causes failures and makes final judgements. Default budget shares
+are 55/25/20. Tiers exchange compact evidence packets, never the full
+chat history or raw corpus; after a deep decision, execution drops back
+to scout/standard.
+
 ## Usage
 
 ```bash
+# Route each learning subtask before spending reasoning tokens.
+# Scores are 0..=3: ambiguity, novelty, consequence, conflict.
+master-any-tool route --task "find primary sources" --kind search \
+  --ambiguity 1 --novelty 3 --consequence 1 --conflict 0 \
+  --budget-tokens 100000
+master-any-tool route --task "resolve conflicting standards" --kind reason \
+  --ambiguity 2 --novelty 2 --consequence 3 --conflict 2 \
+  --budget-tokens 100000
+
 # Scaffold a network for a topic + tool
 master-any-tool init --topic "material surfaces" --team design \
   --tool "image generation + compositing" --out ./my-network
