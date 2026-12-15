@@ -122,6 +122,16 @@ watchdog hard-fails work that shows no measurable progress past its
 stall threshold (default 600s). A durable ban ledger persists banned
 paths across runs; taking a banned action blocks co-check.
 
+After learning completes, knowledge is not shelved: each tracker stays
+attached to what was learned, and every new request is decomposed into
+components. A component related to learned knowledge activates its
+tracker/action/verifier (`master-any-tool apply`), the agent judges
+right/wrong from the learned criteria before acting, verifies, sweeps
+same-kind errors, and logs the application (`record-application`).
+Trackers declare `trigger_cues` so future requests can call them back;
+proof 2+ requires a logged PASS application. Failure means root-cause,
+relearn, and extend the cues/trackers before retrying.
+
 Changing tools does not change the reasoning network. Image generation,
 drawing software, Blender, code, browsers, games, spreadsheets — only the
 action executor and its verifier change.
@@ -134,6 +144,24 @@ root-causes failures and makes final judgements. Default budget shares
 are 55/25/20. Tiers exchange compact evidence packets, never the full
 chat history or raw corpus; after a deep decision, execution drops back
 to scout/standard.
+
+## Apply learned knowledge to every new request
+
+Learning does not end when the network passes its gate. Each tracker
+stays attached to the knowledge it distilled, declaring `trigger_cues`:
+the signs in a future request that should wake it up. When a new
+request arrives, decompose it into components and run
+`master-any-tool apply --situation "<request>"`. Components related to
+learned knowledge activate their tracker, action and verifier; the
+agent judges right/wrong from the learned criteria before acting,
+executes, verifies on the real artifact, sweeps the whole surface for
+same-kind errors, and logs the application with
+`record-application`. A PASS application earns proof level 2, three
+PASS applications proof level 3 — reading sources alone never raises
+proof. If no tracker fires for a request inside a learned domain, that
+is a network defect: add cues/trackers before acting, do not guess.
+A FAIL application requires `record-fail` with root cause and relearned
+knowledge before retrying.
 
 ## Usage
 
@@ -167,6 +195,15 @@ master-any-tool record-fail --network ./my-network/network.json \
 # Re-verify: low-proof / high error-probability trackers need a second check
 master-any-tool reverify --network ./my-network/network.json \
   --second-check <tracker-id>
+
+# Recognize a new request: activate trackers whose trigger cues match
+master-any-tool apply --network ./my-network/network.json \
+  --situation "add-label button fell below the label row"
+
+# Log one real application with its same-kind sweep
+master-any-tool record-application --network ./my-network/network.json \
+  --tracker <id> --situation "..." --decision "..." \
+  --evidence "..." --verdict PASS --sibling-sweep "..."
 
 # Walk the graph by tracker state for a concrete request
 master-any-tool plan --network ./my-network/network.json \

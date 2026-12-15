@@ -200,6 +200,41 @@ enum Command {
         #[arg(long)]
         threshold_secs: Option<u64>,
     },
+    /// Apply (vận dụng lại): given a real situation encountered during
+    /// work/learning, activate trackers whose trigger cues match and
+    /// print the judgement the agent must make NOW, before acting.
+    /// This is the in-process reminder: learning must fire during work,
+    /// not only at verification time.
+    Apply {
+        #[arg(long)]
+        network: PathBuf,
+        /// Situation just encountered, in plain words
+        #[arg(long)]
+        situation: String,
+    },
+    /// Record one real application of a tracker: situation, the
+    /// right/wrong judgement made from learned knowledge, evidence,
+    /// verdict, and the sibling sweep (rà lỗi cùng loại). A PASS
+    /// application is what raises proof; reading alone never does.
+    RecordApplication {
+        #[arg(long)]
+        network: PathBuf,
+        #[arg(long)]
+        tracker: String,
+        #[arg(long)]
+        situation: String,
+        /// Judgement/decision derived from the learned criteria
+        #[arg(long)]
+        decision: String,
+        #[arg(long)]
+        evidence: String,
+        /// PASS or FAIL
+        #[arg(long)]
+        verdict: String,
+        /// Same-kind errors swept across the whole surface
+        #[arg(long)]
+        sibling_sweep: String,
+    },
     /// Route one learning subtask to scout / standard / deep reasoning.
     /// Scores are 0..=3. Light search stays light; deep reasoning receives
     /// only a compact evidence packet and a bounded token share.
@@ -233,6 +268,28 @@ struct FailRecord {
     /// Knowledge relearned from the cause. Empty = BLOCK.
     #[serde(default)]
     relearned: String,
+}
+
+/// One real application of learned knowledge during work (vận dụng lại).
+/// Learning interleaves with doing: each tracker fires when its trigger
+/// cues appear in a situation, the agent judges right/wrong from the
+/// learned criteria, sweeps same-kind errors, and logs the outcome.
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct ApplicationRecord {
+    #[serde(default)]
+    at: String,
+    #[serde(default)]
+    situation: String,
+    #[serde(default)]
+    decision: String,
+    #[serde(default)]
+    evidence: String,
+    /// PASS or FAIL
+    #[serde(default)]
+    verdict: String,
+    /// Same-kind sweep result across the whole surface. Empty = BLOCK.
+    #[serde(default)]
+    sibling_sweep: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -280,6 +337,15 @@ struct Tracker {
     /// weakest field caps trust in the whole tracker.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     field_confidence: std::collections::BTreeMap<String, f64>,
+    /// Situation cues that must activate this tracker during real work
+    /// (dấu hiệu kích hoạt). Learned knowledge that never fires is
+    /// stored, not learned: proof >= 1 without cues = BLOCK.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trigger_cues: Vec<String>,
+    /// Real applications logged during work. Proof >= 2 requires at
+    /// least one PASS application with a sibling sweep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    application_log: Vec<ApplicationRecord>,
 }
 
 /// One durable ban-ledger entry. Persisted inside network.json so bans
@@ -590,6 +656,47 @@ fn validate(network: &Network) -> Vec<String> {
                 "tracker {}: proof_level 0 (not learned yet)",
                 tracker.id
             ));
+        }
+        // Vận dụng lại: knowledge must declare when it fires, and proof
+        // from real work must show real applications, not just reading.
+        if tracker.proof_level >= 1
+            && (tracker.trigger_cues.is_empty()
+                || tracker.trigger_cues.iter().all(|c| is_blank_or_todo(c)))
+        {
+            problems.push(format!(
+                "tracker {}: missing trigger_cues (dấu hiệu kích hoạt vận dụng lại)",
+                tracker.id
+            ));
+        }
+        if tracker.proof_level >= 2
+            && !tracker.application_log.iter().any(|a| {
+                a.verdict.eq_ignore_ascii_case("PASS")
+                    && !is_blank_or_todo(&a.situation)
+                    && !is_blank_or_todo(&a.decision)
+                    && !is_blank_or_todo(&a.evidence)
+                    && !is_blank_or_todo(&a.sibling_sweep)
+            })
+        {
+            problems.push(format!(
+                "tracker {}: proof_level >= 2 without a PASS application_log entry (vận dụng việc thật + rà lỗi cùng loại)",
+                tracker.id
+            ));
+        }
+        for (i, app) in tracker.application_log.iter().enumerate() {
+            if is_blank_or_todo(&app.sibling_sweep) {
+                problems.push(format!(
+                    "tracker {}: application_log[{i}] missing sibling_sweep (rà lỗi cùng loại)",
+                    tracker.id
+                ));
+            }
+            if !app.verdict.eq_ignore_ascii_case("PASS")
+                && !app.verdict.eq_ignore_ascii_case("FAIL")
+            {
+                problems.push(format!(
+                    "tracker {}: application_log[{i}] verdict must be PASS or FAIL",
+                    tracker.id
+                ));
+            }
         }
         if let Some(p) = tracker.error_probability {
             if !(0.0..=1.0).contains(&p) {
@@ -1018,6 +1125,8 @@ fn cmd_init(topic: String, team: String, tool: String, out: PathBuf) -> ExitCode
             children: Vec::new(),
             confidence: None,
             field_confidence: std::collections::BTreeMap::new(),
+            trigger_cues: vec!["TODO dấu hiệu tình huống kích hoạt tracker này khi làm việc thật".into()],
+            application_log: Vec::new(),
         })
         .collect();
     let network = Network {
@@ -1653,6 +1762,141 @@ fn cmd_watchdog(path: &Path, since_progress_secs: u64, threshold: Option<u64>) -
     )
 }
 
+/// Vận dụng lại (apply): match a live situation against every tracker's
+/// trigger cues. Returns activated trackers with the cues that fired.
+/// Matching is cue-phrase containment or shared significant words, so a
+/// situation described in plain words still wakes the right knowledge.
+fn activated_trackers<'a>(network: &'a Network, situation: &str) -> Vec<(&'a Tracker, Vec<String>)> {
+    let sit = situation.to_lowercase();
+    let sit_words: HashSet<&str> = sit
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .collect();
+    let mut out = Vec::new();
+    for tracker in &network.trackers {
+        let mut fired = Vec::new();
+        for cue in &tracker.trigger_cues {
+            if is_blank_or_todo(cue) {
+                continue;
+            }
+            let cue_l = cue.to_lowercase();
+            let cue_words: Vec<&str> = cue_l
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.chars().count() >= 3)
+                .collect();
+            let shared = cue_words.iter().filter(|w| sit_words.contains(**w)).count();
+            if sit.contains(&cue_l) || (!cue_words.is_empty() && shared * 2 >= cue_words.len()) {
+                fired.push(cue.clone());
+            }
+        }
+        if !fired.is_empty() {
+            out.push((tracker, fired));
+        }
+    }
+    out
+}
+
+fn cmd_apply(path: &Path, situation: &str) -> ExitCode {
+    let network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let activated = activated_trackers(&network, situation);
+    if activated.is_empty() {
+        outln!("APPLY: no tracker fired for this situation.");
+        outln!("Unknown is valid: research the source, add a tracker with trigger_cues, or ask the one question only the user can decide. Do not guess.");
+        return ExitCode::from(2);
+    }
+    outln!("APPLY: {} tracker(s) fired — judge right/wrong from learned criteria BEFORE acting:", activated.len());
+    for (tracker, fired) in &activated {
+        outln!("[{}] cues fired: {}", tracker.id, fired.join("; "));
+        outln!("  question: {}", tracker.question);
+        outln!("  criteria: {}", tracker.criteria);
+        outln!("  if right: {}", tracker.action_then);
+        outln!("  if wrong: {}", tracker.action_else);
+        outln!("  verifier: {}", tracker.verifier);
+        outln!("  then: sweep the whole surface for same-kind errors, and log it with record-application.");
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_record_application(
+    path: &Path,
+    tracker_id: &str,
+    situation: &str,
+    decision: &str,
+    evidence: &str,
+    verdict: &str,
+    sibling_sweep: &str,
+) -> ExitCode {
+    for (name, value) in [
+        ("situation", situation),
+        ("decision", decision),
+        ("evidence", evidence),
+        ("sibling-sweep", sibling_sweep),
+    ] {
+        if is_blank_or_todo(value) {
+            eprintln!("record-application requires non-empty --{name} (vận dụng lại + rà lỗi cùng loại)");
+            return ExitCode::from(2);
+        }
+    }
+    let verdict_up = verdict.to_uppercase();
+    if verdict_up != "PASS" && verdict_up != "FAIL" {
+        eprintln!("--verdict must be PASS or FAIL");
+        return ExitCode::from(2);
+    }
+    let mut network = match load_network(path) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(tracker) = network.trackers.iter_mut().find(|t| t.id == tracker_id) else {
+        eprintln!("tracker '{tracker_id}' not in network");
+        return ExitCode::from(2);
+    };
+    tracker.application_log.push(ApplicationRecord {
+        at: now_epoch().to_string(),
+        situation: situation.to_string(),
+        decision: decision.to_string(),
+        evidence: evidence.to_string(),
+        verdict: verdict_up.clone(),
+        sibling_sweep: sibling_sweep.to_string(),
+    });
+    // A PASS application on real work is what earns proof 2; repeated
+    // PASS applications earn proof 3. Reading alone never raises proof.
+    let pass_apps = tracker
+        .application_log
+        .iter()
+        .filter(|a| a.verdict.eq_ignore_ascii_case("PASS"))
+        .count();
+    if verdict_up == "PASS" {
+        tracker.proof_level = tracker.proof_level.max(if pass_apps >= 3 { 3 } else { 2 });
+    }
+    let proof = tracker.proof_level;
+    match serde_json::to_string_pretty(&network).map(|s| fs::write(path, s)) {
+        Ok(Ok(())) => {
+            outln!("recorded application for tracker {tracker_id}: verdict={verdict_up} pass_applications={pass_apps} proof_level={proof}");
+            if verdict_up == "FAIL" {
+                outln!("FAIL application: record-fail with root cause + relearned knowledge before retrying (fail thì học lại).");
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Err(e)) => {
+            eprintln!("cannot write {}: {e}", path.display());
+            ExitCode::from(2)
+        }
+        Err(e) => {
+            eprintln!("cannot serialize network: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
@@ -1692,6 +1936,24 @@ fn main() -> ExitCode {
             since_progress_secs,
             threshold_secs,
         } => cmd_watchdog(&network, since_progress_secs, threshold_secs),
+        Command::Apply { network, situation } => cmd_apply(&network, &situation),
+        Command::RecordApplication {
+            network,
+            tracker,
+            situation,
+            decision,
+            evidence,
+            verdict,
+            sibling_sweep,
+        } => cmd_record_application(
+            &network,
+            &tracker,
+            &situation,
+            &decision,
+            &evidence,
+            &verdict,
+            &sibling_sweep,
+        ),
         Command::Route {
             task,
             kind,
@@ -1740,6 +2002,15 @@ mod tests {
             children: Vec::new(),
             confidence: None,
             field_confidence: std::collections::BTreeMap::new(),
+            trigger_cues: vec!["tình huống mẫu".into()],
+            application_log: vec![ApplicationRecord {
+                at: "1".into(),
+                situation: "việc thật mẫu".into(),
+                decision: "phán đúng theo tiêu chí".into(),
+                evidence: "ảnh bằng chứng".into(),
+                verdict: "PASS".into(),
+                sibling_sweep: "rà toàn bề mặt, không lỗi cùng loại".into(),
+            }],
         }
     }
 
@@ -2151,5 +2422,29 @@ mod tests {
         };
         assert!(route_task(&tiny_budget).is_err());
         assert!(RouteKind::parse("research").is_err());
+    }
+
+    #[test]
+    fn missing_trigger_cues_blocks_learned_tracker() {
+        let mut n = complete_network();
+        n.trackers[0].trigger_cues.clear();
+        assert!(has(&validate(&n), "trigger_cues"));
+    }
+
+    #[test]
+    fn proof_two_without_application_blocks() {
+        let mut n = complete_network();
+        n.trackers[0].application_log.clear();
+        assert!(has(&validate(&n), "application_log"));
+    }
+
+    #[test]
+    fn apply_fires_tracker_by_cue_words() {
+        let mut n = complete_network();
+        n.trackers[0].trigger_cues = vec!["nút cộng thêm nhãn".into()];
+        let fired = activated_trackers(&n, "dấu cộng thêm nhãn đang rơi xuống dưới hàng");
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].0.id, n.trackers[0].id);
+        assert!(activated_trackers(&n, "thời tiết hôm nay").is_empty());
     }
 }

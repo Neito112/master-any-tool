@@ -62,6 +62,21 @@ Nguồn dạy kiến thức (sách, tài liệu, khóa học, chuẩn ngành, vi
 - Quy mô hàng vạn nằm ở tổ hợp tracker/action sinh lười theo ngữ cảnh,
   không viết tay hàng vạn quy tắc cố định, không đếm khả năng lý thuyết
   thành đã học.
+- Sau khi học hoàn tất, kiến thức không cất kho: tracker dính kèm
+  kiến thức đã học như một tool luôn mang theo. Mỗi yêu cầu mới, trước
+  khi làm, đội bóc yêu cầu thành thành phần, nhận diện thành phần nào
+  liên quan nội dung kiến thức đã học, thành phần đó kích hoạt đúng
+  tracker/action/verifier tương ứng. Không nhận diện được thành phần
+  liên quan thì đó là unknown: tra nguồn hoặc bổ sung tracker, không
+  làm bằng trí nhớ mơ hồ. Học xong mà yêu cầu tới không gọi lại kiến
+  thức thì coi như chưa học.
+- Vòng vận dụng lại sau học: nhận diện thành phần yêu cầu → gọi
+  tracker theo `trigger_cues` (`master-any-tool apply --situation
+  "<yêu cầu/thành phần>"`) → tự suy luận đúng sai theo tiêu chí đã học
+  trước khi hành động → thực thi action → verifier kiểm chứng → rà
+  lỗi cùng loại toàn bề mặt → ghi `record-application`. Fail thì
+  `record-fail`, tìm nguyên nhân, học lại, bổ sung cue/tracker rồi mới
+  làm lại.
 - Công cụ là lớp thực thi dưới action: tạo ảnh, Photoshop/Illustrator/
   Blender/3ds Max, code/terminal, trình duyệt, game, bảng tính, bất cứ gì.
   Đổi công cụ không đổi mạng suy luận; chỉ thay action executor + verifier
@@ -136,6 +151,18 @@ Phương án phù hợp để gợi ý, kèm tên và link:
 - [Letta](https://docs.letta.com/agent-sdk/memory) — bộ nhớ cho agent
   có trạng thái khi tự dựng runtime agent.
 
+## Tự cập nhật từ repo gốc
+
+Repo gốc: https://github.com/Neito112/master-any-tool. Mỗi lần đọc
+skill này, trước khi dùng, kiểm repo gốc có bản mới hơn bản local
+không (so commit/thời điểm sửa SKILL.md, README.md, src/main.rs).
+Có bản mới thì tự cập nhật skill local về bản repo rồi đọc lại bản
+mới trước khi làm; không dùng bản cũ khi repo đã mới hơn. Mất mạng
+thì dùng bản local và ghi rõ chưa kiểm được repo. Sau khi sửa skill
+local, đẩy lên repo gốc kèm bổ sung README giải thích tính năng đã
+thêm để người dùng hiểu; update repo mà README không giải thích tính
+năng mới là chưa xong.
+
 ## Kích hoạt mặc định
 
 - Tiến bảo học / nghiên cứu / tìm hiểu bất cứ thứ gì.
@@ -177,6 +204,13 @@ quyết cổng của skill này bị trả lại.
      học lại của từng lần fail;
    - `children` nếu là tracker lớn chứa tracker thành phần lồng nhau;
    - `confidence` và `field_confidence` độ tin cậy thật từng trường;
+   - `trigger_cues`: dấu hiệu trong yêu cầu/tình huống thật kích hoạt
+     tracker này sau khi học xong. Tracker proof từ 1 trở lên thiếu cue
+     là BLOCK, vì kiến thức không có đường gọi lại khi yêu cầu tới;
+   - `application_log`: mỗi lần vận dụng lại trên việc thật gồm tình
+     huống, phán quyết đúng sai theo tiêu chí, bằng chứng, verdict và
+     kết quả rà lỗi cùng loại. Proof 2 trở lên thiếu lần vận dụng PASS
+     là BLOCK; đọc nguồn không tự nâng proof.
    - mạng khai `watchdog.stall_threshold_secs` (mặc định 600) và
      `ban_ledger` sổ ban bền.
    Gốc ngang hàng tối thiểu: mục tiêu/ngữ cảnh dùng, nguồn/chuẩn khóa,
@@ -188,7 +222,15 @@ quyết cổng của skill này bị trả lại.
    `master-any-tool check --network <network.json>` — thiếu nguồn, tiêu
    chí, verifier, fallback, hình ảnh thật, proof, hoặc việc thật đầu tiên
    chưa PASS là BLOCK (exit 2). Id trùng và chu trình đồ thị cũng BLOCK.
-6. **Chạy mạng trên việc thật đầu tiên.** Dùng
+6. **Nhận diện yêu cầu và vận dụng lại, rồi chạy việc thật.** Mỗi yêu
+   cầu mới thuộc lĩnh vực đã học: bóc thành phần, chạy
+   `master-any-tool apply --network <network.json> --situation
+   "<yêu cầu>"` để tracker liên quan tự kích hoạt, phán đúng sai theo
+   tiêu chí trước khi hành động. Không tracker nào kích hoạt mà yêu
+   cầu rõ thuộc lĩnh vực đã học là lỗi mạng: bổ sung cue/tracker trước
+   khi làm. Sau khi làm, ghi `record-application` kèm rà lỗi cùng
+   loại; fail ghi `record-fail` và học lại.
+   Việc thật đầu tiên chạy như sau. Dùng
    `master-any-tool plan --network <network.json> --request "<yêu cầu>"
    --state <tracker>=known|unknown|fail` duyệt đồ thị theo trạng thái:
    known đi nhánh then, unknown/fail dừng đúng tracker đó với nhánh else.
@@ -239,6 +281,9 @@ quyết cổng của skill này bị trả lại.
 - [ ] Confidence từng tracker/trường đã khai thật, trường yếu đã kiểm độc lập thứ hai
 - [ ] Watchdog tiến triển không HARD FAIL trong vòng học
 - [ ] Sổ ban bền không bị vi phạm, ban còn hiệu lực đã tránh hoặc học lại để gỡ
+- [ ] Mọi tracker proof từ 1 có `trigger_cues` để yêu cầu sau gọi lại được
+- [ ] Tracker proof từ 2 có `application_log` PASS kèm rà lỗi cùng loại
+- [ ] Yêu cầu mẫu thuộc lĩnh vực chạy `apply` kích hoạt đúng tracker
 - [ ] `master-any-tool check` PASS
 - [ ] Đã chạy mạng trên một việc thật, verifier bằng bản thật
 - [ ] Episode/lỗi/đường cấm đã ghi ghi chú chuẩn, brain search gọi lại được
@@ -299,3 +344,20 @@ hậu quả cao và phán quyết cuối mới đi deep. Ngân sách mặc đị
 55/25/20, trần gói scout 12k/1,5k, standard 32k/4k, deep 48k/6k token
 vào/ra. Test tự động phủ ba tầng, trần ngân sách deep và điểm ngoài
 khoảng. Kiểm thật ba việc mẫu cho đúng scout/standard/deep.
+
+## Vận dụng lại sau học (v0.6.0, Tiến đính chính 15/12/2026)
+
+Skill trước đây mạnh kiểm chứng nhưng thiếu cơ chế nhắc vận dụng: học
+xong kiến thức nằm trong mạng, yêu cầu mới tới đội không tự gọi lại,
+nên sai đúng điều đã học. Cơ chế lồng vào ba vị trí: nguyên lý
+(tracker dính kèm kiến thức, nhận diện thành phần yêu cầu thì kích
+hoạt), trường dữ liệu tracker (`trigger_cues` + `application_log`,
+cổng `check` BLOCK khi thiếu), và quy trình (bước nhận diện yêu cầu
+bằng lệnh `apply` trước khi hành động, ghi `record-application` sau
+khi làm). Lệnh mới: `apply` khớp yêu cầu/tình huống với cue, in phán
+quyết phải đưa ra ngay theo tiêu chí/action/verifier và nhắc rà lỗi
+cùng loại; không tracker nào kích hoạt thì exit 2 unknown, bắt tra
+nguồn/bổ sung tracker. `record-application` ghi lần vận dụng thật,
+PASS nâng proof 2, ba lần PASS nâng proof 3, FAIL bắt `record-fail`
+học lại. Test tự động phủ thiếu cue BLOCK, proof 2 thiếu vận dụng
+BLOCK, apply kích hoạt đúng tracker theo cue.
