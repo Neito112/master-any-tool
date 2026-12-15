@@ -288,6 +288,10 @@ quyết cổng của skill này bị trả lại.
 - [ ] Đã chạy mạng trên một việc thật, verifier bằng bản thật
 - [ ] Episode/lỗi/đường cấm đã ghi ghi chú chuẩn, brain search gọi lại được
 - [ ] Brief việc sau thuộc lĩnh vực này kèm mạng + skill này mặc định
+- [ ] Cây hệ thống dự án đủ nhánh hệ thống con + nhánh kiến thức chung, đầu việc nằm trong nhánh con
+- [ ] Mọi cầu nối giữa nhánh là hai chiều, có điều kiện đọc và chuẩn chảy qua cầu
+- [ ] Không ghi chú mồ côi, không liên kết gãy, không cầu một chiều
+- [ ] Mật độ móc nối đo được và tăng qua các vòng, báo số thật
 
 Thiếu một mục là chưa học xong, không báo đã học, không trình sản phẩm
 bằng đường đoán.
@@ -361,3 +365,84 @@ nguồn/bổ sung tracker. `record-application` ghi lần vận dụng thật,
 PASS nâng proof 2, ba lần PASS nâng proof 3, FAIL bắt `record-fail`
 học lại. Test tự động phủ thiếu cue BLOCK, proof 2 thiếu vận dụng
 BLOCK, apply kích hoạt đúng tracker theo cue.
+
+## Bố cục kiến thức theo hệ thống phân cấp và móc nối (Tiến lệnh 15/12/2026)
+
+Tracker composite `children` mới chỉ lồng tracker trong một mạng. Kiến
+thức của cả dự án phải có bố cục hệ thống phân cấp và móc nối chặt,
+không chỉ ghi nhớ làm việc của đội mà là mạng lưới ghi nhớ cho chính
+dự án đang tiếp quản.
+
+### Cây hệ thống dự án
+
+```text
+Dự án
+├── Kiến thức chung (nhánh riêng: chuẩn, thuật ngữ, nguồn, luật dùng chung)
+├── Hệ thống con A (nhánh riêng)
+│   ├── Ghi chú chuẩn hệ thống A
+│   ├── Đầu việc A1 (nằm trong nhánh A, không nằm ngoài)
+│   └── Đầu việc A2
+├── Hệ thống con B (nhánh riêng)
+│   └── Đầu việc B1
+└── Cầu nối A ↔ B, A ↔ Kiến thức chung, B ↔ Kiến thức chung
+```
+
+- Mỗi hệ thống con của dự án một nhánh riêng; kiến thức chung một
+  nhánh riêng; đầu việc nằm trong nhánh con của nó. Đầu việc nằm ngoài
+  nhánh hệ thống, hoặc kiến thức chung trộn vào nhánh con, là sai bố cục.
+- Mỗi nhánh có một ghi chú chuẩn duy nhất: trạng thái, tiêu chí đo
+  được, quyết định, việc còn nợ, và danh sách cầu nối của nhánh.
+- Tracker của một hệ thống con thuộc nhánh đó; tracker dùng chung
+  nhiều hệ thống thuộc nhánh kiến thức chung và được các nhánh con
+  móc tới, không chép trùng mỗi nhánh một bản.
+
+### Cầu nối bắc cầu hai chiều
+
+- Mọi móc nối giữa hai nhánh là cầu hai chiều: nhánh A liên kết tới B
+  thì B phải liên kết ngược lại A. Cầu một chiều là lỗi bố cục.
+- Mỗi cầu khai rõ hai thứ: điều kiện khi nào đọc nhánh kia (tình huống
+  nào bắt buộc mở nhánh kia trước khi làm), và chuẩn nào chảy qua cầu
+  (tiêu chí, định dạng, giới hạn, quyết định nào của nhánh kia ràng
+  buộc nhánh này).
+- Cầu chỉ ghi tên nhánh mà không có điều kiện đọc và chuẩn chảy qua
+  là cầu trang trí, không tính là móc nối.
+
+### Tiêu chí đo được
+
+- Ghi chú mồ côi: ghi chú không có liên kết tới và không được liên
+  kết từ ghi chú nào. Mục tiêu 0; còn mồ côi là chưa biên soạn xong.
+- Liên kết gãy: liên kết trỏ tới ghi chú không tồn tại. Mục tiêu 0.
+- Cầu một chiều: cặp nhánh chỉ liên kết một phía. Mục tiêu 0.
+- Mật độ móc nối: tổng số móc nối chia số ghi chú, và số móc nối
+  trung bình mỗi nhánh. Báo số thật mỗi vòng; mật độ không tăng sau
+  vòng biên soạn là vòng chưa đạt. Chuẩn hướng tới: móc nối mỗi đội
+  gấp ba lần mức khi mới biên soạn (Tiến 15/12/2026).
+- Độ phủ nhánh: mọi hệ thống con của dự án có nhánh; hệ thống con
+  không có nhánh là khoảng trống kiến thức, ghi rõ là nợ.
+
+### Danh sách kiểm bố cục
+
+- [ ] Liệt kê đủ hệ thống con của dự án, mỗi hệ thống một nhánh
+- [ ] Kiến thức chung nằm nhánh riêng, không trộn vào nhánh con
+- [ ] Mọi đầu việc nằm trong nhánh con của nó
+- [ ] Mỗi nhánh một ghi chú chuẩn duy nhất, không trùng mâu thuẫn
+- [ ] Mọi cầu giữa nhánh hai chiều, có điều kiện đọc + chuẩn chảy qua
+- [ ] Đếm ghi chú mồ côi = 0, liên kết gãy = 0, cầu một chiều = 0
+- [ ] Đo mật độ móc nối, so vòng trước, báo số thật
+- [ ] Tra cứu theo yêu cầu gọi lại đúng nhánh và cầu liên quan
+
+### Cổng trước khi trình
+
+Chưa trình sản phẩm của dự án khi bố cục kiến thức của dự án còn ghi
+chú mồ côi, liên kết gãy, cầu một chiều, hoặc hệ thống con chưa có
+nhánh mà không ghi nợ rõ. Báo cáo sản phẩm nêu số đo bố cục: ghi chú,
+móc nối, mồ côi, gãy, cầu một chiều, mật độ. Thiếu số đo là báo cáo
+chưa đạt.
+
+### Việc thật đầu tiên áp dụng
+
+Ngay khi bổ sung chuẩn này: mỗi đội kiểm mạng lưới ghi nhớ của dự án
+mình bằng số đo trên (đếm ghi chú, móc nối, mồ côi, gãy, cầu một
+chiều), biên soạn lại theo cây hệ thống, rồi tiếp tục công việc đang
+dở. Kiểm lại bằng chính mạng lưới hiển thị: đội làm bừa lộ ngay qua
+số mồ côi và mật độ thấp.

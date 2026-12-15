@@ -1,156 +1,70 @@
 # Master Any Tool
 
-Học lý thuyết thành mạng suy luận vận hành mọi công cụ.
+Học lý thuyết thành mạng suy luận vận hành mọi công cụ — và bố cục
+kiến thức của cả dự án thành mạng lưới phân cấp móc nối chặt.
 
-Learn theory as a tracker/action/verifier network that operates any tool.
+Learn theory as a tracker/action/verifier network that operates any
+tool, laid out as a hierarchical, tightly cross-linked knowledge
+network for the whole project.
 
 Most "learn anything" systems teach a human: knowledge maps, Socratic
 explanations, quizzes, spaced repetition. Master Any Tool teaches an
-**agent to operate**: theory from real teaching sources is distilled into
-trackers that read the state of real work, actions bound to concrete tool
-operations, and verifiers that check real output.
+**agent to operate**: theory from real teaching sources is distilled
+into trackers that read the state of real work, actions bound to
+concrete tool operations, and verifiers that check real output. A
+topic is not "learned" until the network has run on a first real task
+and the verifier passed on the real artifact.
 
 ```text
 Teaching sources (books, docs, standards, approved real work)
-  -> trackers: observable questions + measurable criteria
+  -> trackers: observable questions + measurable criteria + real images
   -> actions then/else bound to tool operations
   -> verifiers: evidence the state changed correctly
-  -> failure bans that path and switches to a fallback
-  -> proven paths are cached as episodes
+  -> failure bans that path, root-causes, relearns, switches fallback
+  -> proven paths are cached as episodes and re-applied to new requests
 ```
 
-Unknown is a valid state: it forces source research or one question only
-the user can decide. Guessing instead of researching is a defect. A topic
-is not "learned" until the network has run on a first real task and the
-verifier passed on the real artifact.
+## Core mechanisms
 
-## Lưu ý cho người dùng / Note for users
-
-Agent khi học rất tập trung và có thể tiêu tốn rất nhiều token nếu một
-model suy luận mạnh phải tự tìm kiếm, đọc hàng loạt tài liệu, dựng mạng
-và phán quyết trong cùng một vòng. Hãy phân chia vận hành trước khi học:
-việc nhẹ tìm kiếm/trích xuất/phân loại giao cho model nhẹ hoặc search/tool
-(`scout`), việc biến bằng chứng thành tracker/code thường giao cho model
-cân bằng (`standard`), và chỉ dành model suy luận mạnh (`deep`) cho khóa
-tiêu chí, phân xử mâu thuẫn, tìm nguyên nhân gốc và phán quyết cuối.
-Ngân sách mặc định là 55/25/20. Các tầng chỉ trao nhau gói bằng chứng
-gọn, không trao toàn bộ lịch sử chat hay kho tài liệu thô. Chạy
-`master-any-tool route` cho từng việc con để quyết tầng và trần token;
-đo token thật theo tầng rồi hiệu chỉnh tỉ lệ theo số liệu của bạn.
-
-When learning, an agent can consume a large number of tokens if one
-strong reasoning model searches, reads bulk material, builds the network
-and judges the result in a single pass. Route the work first: light
-search/extraction/classification goes to a light model or search/tool
-(`scout`), evidence-to-tracker work and routine code go to a balanced
-model (`standard`), and the strongest reasoning model (`deep`) is
-reserved for locking criteria, resolving conflicts, root-causing failures
-and final judgement. The default budget split is 55/25/20. Tiers exchange
-compact evidence packets, never the full chat history or raw corpus. Run
-`master-any-tool route` for each subtask to choose its tier and token
-caps, then measure real token use by tier and tune the split.
-
-### Lời khuyên: tự setup bộ nhớ thứ hai riêng
-
-Nên tự setup một bộ nhớ thứ hai riêng cho agent. Sau nhiều vòng học,
-tracker, bằng chứng, tiêu chí, lỗi đã mắc và episode đã proof sẽ rất đồ
-sộ; giữ tất cả trong context khiến agent tràn ngữ cảnh, quên chuẩn cũ và
-tốn token đọc lại. Bộ nhớ thứ hai giữ kiến thức bền ngoài context: mỗi
-đầu việc một nhánh, mỗi chủ đề một ghi chú chuẩn duy nhất, quyết định
-ghi thành tiêu chí đo được. Trước nhiệm vụ, agent chỉ tra và nạp đúng
-đoạn ký ức liên quan; sau nhiệm vụ, ghi trạng thái, kết quả đã kiểm và
-việc còn nợ vào đúng nhánh rồi giải phóng context phần đã ghi. Không lưu
-mật khẩu, khóa API hay dữ liệu bí mật trong bộ nhớ này.
-
-Phương án phù hợp:
-
-- [Obsidian](https://obsidian.md/) — lựa chọn nên thử trước: vault
-  Markdown local, liên kết hai chiều, agent đọc/ghi trực tiếp bằng file.
-- [Logseq](https://logseq.com/) — local-first, ghi theo block, backlink
-  và truy vấn; hợp người thích nhật ký/outliner.
-- [Foam](https://github.com/foambubble/foam) — Markdown trong VS Code,
-  hợp lập trình viên muốn bộ nhớ nằm cạnh repo và quản lí bằng Git.
-- [Joplin](https://joplinapp.org/) — mã nguồn mở, đồng bộ nhiều thiết
-  bị và mã hóa đầu cuối; hợp khi ưu tiên ghi chú đồng bộ.
-- [Notion](https://www.notion.com/) — workspace cloud có page/database,
-  hợp đội cùng xem và sửa; agent cần connector/API để truy cập.
-- [Letta](https://docs.letta.com/agent-sdk/memory) — bộ nhớ dành riêng
-  cho agent có trạng thái; hợp khi tự dựng runtime agent.
-
-### Recommendation: set up your own second memory
-
-Set up a dedicated second memory for the agent. After many learning
-rounds, trackers, evidence, criteria, failures and proven episodes grow
-far beyond a healthy context window; keeping everything in context
-causes overflow, forgotten standards and repeated token spend. A second
-memory keeps durable knowledge outside context: one branch per work
-stream, one canonical note per topic, and decisions recorded as
-measurable criteria. Before a task, the agent retrieves only the
-relevant memory segment; after the task, it records status, verified
-results and remaining debts in the right branch, then releases that
-context. Never store passwords, API keys or secrets in this memory.
-
-Suitable options:
-
-- [Obsidian](https://obsidian.md/) — try this first: a local Markdown
-  vault with bidirectional links that agents can read and write as files.
-- [Logseq](https://logseq.com/) — local-first blocks, backlinks and
-  queries for people who prefer journals and outlining.
-- [Foam](https://github.com/foambubble/foam) — Markdown inside VS Code
-  for developers who want memory beside the repo, managed with Git.
-- [Joplin](https://joplinapp.org/) — open source, multi-device sync and
-  end-to-end encryption when synced notes matter most.
-- [Notion](https://www.notion.com/) — a cloud workspace of pages and
-  databases for teams; the agent needs a connector or API to access it.
-- [Letta](https://docs.letta.com/agent-sdk/memory) — memory built for
-  stateful agents when you run your own agent runtime.
-
-A tracker is knowledge plus real images of the state it measures, not
-prose alone. Co-checking decomposes an input into component trackers and
-passes only when every component passes its criteria at once — one
-failure blocks the whole result, no averaging. Cross-verification: every
-tracker failure requires finding its root cause and relearning the
-related knowledge before retrying. Re-verification checks results again
-against learned knowledge and each tracker's error probability
-(proof level, failure history, evidence confidence); low-proof trackers
-need an independent second check before their result is trusted.
-
-Composite trackers nest component trackers, so results expand
-combinatorially and co-checking covers every descendant. Per-tracker and
-per-field confidence caps trust at the weakest field. A progress
-watchdog hard-fails work that shows no measurable progress past its
-stall threshold (default 600s). A durable ban ledger persists banned
-paths across runs; taking a banned action blocks co-check.
-
-After learning completes, knowledge is not shelved: each tracker stays
-attached to what was learned, and every new request is decomposed into
-components. A component related to learned knowledge activates its
-tracker/action/verifier (`master-any-tool apply`), the agent judges
-right/wrong from the learned criteria before acting, verifies, sweeps
-same-kind errors, and logs the application (`record-application`).
-Trackers declare `trigger_cues` so future requests can call them back;
-proof 2+ requires a logged PASS application. Failure means root-cause,
-relearn, and extend the cues/trackers before retrying.
-
-Changing tools does not change the reasoning network. Image generation,
-drawing software, Blender, code, browsers, games, spreadsheets — only the
-action executor and its verifier change.
-
-Learning is token-hungry, so work is routed by tier: `scout` (cheapest
-fast model or search/tool only) finds and extracts evidence, `standard`
-turns evidence packets into trackers, routine code and drafts, and
-`deep` (strongest reasoning) only locks criteria, resolves conflicts,
-root-causes failures and makes final judgements. Default budget shares
-are 55/25/20. Tiers exchange compact evidence packets, never the full
-chat history or raw corpus; after a deep decision, execution drops back
-to scout/standard.
+- **Tracker = knowledge + real evidence.** Each tracker carries real
+  images of the state it measures (frames, samples, product shots),
+  measurable criteria, then/else actions, a verifier, a fallback/ban,
+  proof level 0–3, error probability, failure history, and real
+  per-tracker and per-field confidence. The weakest field caps trust;
+  effective confidence below 0.80 requires an independent second check.
+- **Co-check.** An input is decomposed into component trackers; the
+  result passes only when every component passes at once. One failure
+  blocks everything — no averaging, no compensation.
+- **Cross-verification.** Every tracker failure requires its root
+  cause and the relearned knowledge recorded before retrying. Patching
+  the product instead of the network is a defect.
+- **Re-verification.** Results are checked again against learned
+  knowledge and each tracker's error probability (proof level, failure
+  history, evidence confidence). Low-proof trackers need an
+  independent second check before their result is trusted.
+- **Composite trackers.** A large tracker nests component trackers
+  (`children`); outcomes expand combinatorially (2^n verdicts) and
+  co-checking covers every descendant. A parent verdict never replaces
+  its components; a missing component is BLOCK.
+- **Unknown is valid.** It forces source research or one question only
+  the user can decide. Guessing instead of researching is a defect.
+- **Progress watchdog.** No measurable progress past the stall
+  threshold (default 600s) is a hard fail: stop, fix the
+  tracker/action/system, open a new window.
+- **Durable ban ledger.** Banned paths persist in `ban_ledger` inside
+  the network across runs, with reason and expiry. Taking a banned
+  action blocks co-check; a ban lifts only after relearning.
+- **Tool-agnostic.** Image generation, drawing software, Blender,
+  3ds Max, code, browsers, games, spreadsheets — changing tools only
+  changes the action executor and its verifier, not the reasoning
+  network.
 
 ## Apply learned knowledge to every new request
 
 Learning does not end when the network passes its gate. Each tracker
-stays attached to the knowledge it distilled, declaring `trigger_cues`:
-the signs in a future request that should wake it up. When a new
-request arrives, decompose it into components and run
+stays attached to the knowledge it distilled, declaring
+`trigger_cues`: the signs in a future request that should wake it up.
+When a new request arrives, decompose it into components and run
 `master-any-tool apply --situation "<request>"`. Components related to
 learned knowledge activate their tracker, action and verifier; the
 agent judges right/wrong from the learned criteria before acting,
@@ -160,8 +74,122 @@ same-kind errors, and logs the application with
 PASS applications proof level 3 — reading sources alone never raises
 proof. If no tracker fires for a request inside a learned domain, that
 is a network defect: add cues/trackers before acting, do not guess.
-A FAIL application requires `record-fail` with root cause and relearned
-knowledge before retrying.
+A FAIL application requires `record-fail` with root cause and
+relearned knowledge before retrying.
+
+## Hierarchical, cross-linked knowledge layout
+
+Nested composite trackers are not enough. The whole project's
+knowledge must be laid out as a hierarchy with tight cross-links —
+not only the team's working memory, but a memory network for the
+project itself.
+
+```text
+Project
+├── Shared knowledge (own branch: standards, terms, sources, common rules)
+├── Subsystem A (own branch)
+│   ├── Canonical note for subsystem A
+│   ├── Work item A1 (inside branch A, never outside)
+│   └── Work item A2
+├── Subsystem B (own branch)
+│   └── Work item B1
+└── Bridges A <-> B, A <-> Shared, B <-> Shared
+```
+
+- One branch per subsystem; shared knowledge in its own branch; work
+  items inside their subsystem branch. A work item outside its
+  subsystem branch, or shared knowledge mixed into a subsystem branch,
+  is a layout defect.
+- Each branch has exactly one canonical note: status, measurable
+  criteria, decisions, remaining debts, and the branch's bridge list.
+- A subsystem's trackers belong to its branch. Trackers shared by
+  several subsystems belong to the shared-knowledge branch and are
+  linked from subsystem branches, never copied per branch.
+- **Two-way bridges.** Every link between branches is a two-way
+  bridge: if A links to B, B links back to A. Each bridge declares
+  when the other branch must be read before acting, and which
+  standards flow across (criteria, formats, limits, decisions that
+  bind this branch). A bridge naming a branch without a read
+  condition and flowing standards is decoration, not a link.
+- **Measurable layout criteria.** Orphan notes (no links in or out):
+  target 0. Broken links: target 0. One-way bridges: target 0. Link
+  density (total links / notes, and average links per branch) is
+  reported with real numbers every round; density that does not rise
+  after a layout round means the round failed. Coverage: every
+  subsystem has a branch; a subsystem without one is recorded as an
+  explicit knowledge debt.
+- **Gate before presenting.** Do not present project output while the
+  layout still has orphan notes, broken links, one-way bridges, or a
+  subsystem without a branch and without a recorded debt. Product
+  reports state the layout numbers: notes, links, orphans, broken,
+  one-way bridges, density. Missing numbers means the report fails.
+- First application: measure the project's memory network (notes,
+  links, orphans, broken, one-way bridges), re-lay it out as the
+  subsystem tree, then continue the work in progress. A team doing
+  sloppy layout shows up immediately in orphan counts and low density.
+
+## Token discipline: route work by model tier
+
+Learning is token-hungry. Route each subtask before spending
+reasoning tokens:
+
+| Tier | Model | Work | Default budget |
+|---|---|---|---:|
+| `scout` | cheapest fast model, or search/tool only | find sources, download, extract, classify, dedupe, inventory | 55%, packets ≤12k in / 1.5k out |
+| `standard` | balanced model | evidence packets into candidate trackers, routine code, drafts, tests | 25%, packets ≤32k in / 4k out |
+| `deep` | strongest reasoning | lock criteria, resolve source conflicts, root-cause, final judgement | 20% reserve, packets ≤48k in / 6k out |
+
+Search/extraction/classification is light work even in a new domain.
+Escalate only when the subtask itself must decide criteria or
+architecture, consequences are high, sources conflict, or confidence
+is below 0.80. Tiers exchange compact evidence packets — narrow
+question, source, exact excerpt, evidence id, confidence,
+unknown/conflict — never full chat history or raw corpora. After a
+deep decision, execution drops back to scout/standard. Score each
+subtask 0–3 for ambiguity, novelty, consequence, conflict and run
+`master-any-tool route`. Report the real tier split; never claim
+token savings by feel.
+
+## Set up your own second memory
+
+After many learning rounds, trackers, evidence, criteria, failures and
+proven episodes outgrow any context window. Keep a dedicated second
+memory outside context: one branch per work stream, one canonical
+note per topic, decisions recorded as measurable criteria. Before a
+task, retrieve only the relevant memory segment; after it, record
+status, verified results and remaining debts in the right branch,
+then release that context. Never store passwords, API keys or
+secrets in it.
+
+- [Obsidian](https://obsidian.md/) — try first: local Markdown vault,
+  bidirectional links, agents read/write plain files.
+- [Logseq](https://logseq.com/) — local-first blocks, backlinks,
+  queries; good for journals/outliners.
+- [Foam](https://github.com/foambubble/foam) — Markdown in VS Code,
+  memory beside the repo, managed with Git.
+- [Joplin](https://joplinapp.org/) — open source, multi-device sync,
+  end-to-end encryption.
+- [Notion](https://www.notion.com/) — cloud pages/databases for
+  teams; agents need a connector/API.
+- [Letta](https://docs.letta.com/agent-sdk/memory) — memory for
+  stateful agents when you run your own agent runtime.
+
+## Install
+
+```bash
+git clone https://github.com/Neito112/master-any-tool.git
+cd master-any-tool
+cargo build --release
+./target/release/master-any-tool check --network tests/be-mat/network.json
+```
+
+`SKILL.md` is the agent skill. Install it where your agent loads
+skills (for example `~/.muse/skills/master-any-tool/SKILL.md` or your
+runtime's custom-skills directory). It activates by default whenever
+the user asks the agent to learn, research, or work in a domain
+without a proven tracker network yet. The CLI is a single Rust binary
+(Cargo, clap, serde); Python appears only as a thin bridge where an
+ecosystem forces it, with the reasoning/verification core in Rust.
 
 ## Usage
 
@@ -181,7 +209,8 @@ master-any-tool init --topic "material surfaces" --team design \
 
 # Fill network.json from real teaching sources, then validate.
 # Missing sources, criteria, verifiers, fallbacks, real evidence images,
-# proof levels, or a first real task that passed => BLOCK (exit 2).
+# proof levels, trigger cues, or a first real task that passed
+# => BLOCK (exit 2).
 master-any-tool check --network ./my-network/network.json
 
 # Co-check one input: every component tracker must pass at once
@@ -205,26 +234,73 @@ master-any-tool record-application --network ./my-network/network.json \
   --tracker <id> --situation "..." --decision "..." \
   --evidence "..." --verdict PASS --sibling-sweep "..."
 
+# Ban a path durably; list bans; progress watchdog
+master-any-tool ban --network ./my-network/network.json \
+  --path <path> --reason "<why>" --tracker <id>
+master-any-tool bans --network ./my-network/network.json
+master-any-tool watchdog --network ./my-network/network.json \
+  --since-progress-secs <n>
+
 # Walk the graph by tracker state for a concrete request
 master-any-tool plan --network ./my-network/network.json \
   --request "make a leather surface with the approved logo" \
   --state <tracker-id>=known
 ```
 
-`SKILL.md` is the agent skill: it activates by default whenever the user
-asks the agent to learn, research, or work in a domain without a proven
-tracker network yet.
+## Gate before claiming "learned"
+
+- [ ] Subtasks routed scout/standard/deep with token caps and evidence packets
+- [ ] Real teaching sources read, attached to each tracker
+- [ ] Every tracker: measurable criteria, then/else actions, verifier, fallback
+- [ ] Every tracker carries real images of the state it measures
+- [ ] Co-check passes all component trackers at once, no compensation
+- [ ] Tracker failures root-caused and relearned
+- [ ] Re-verification by learned knowledge and error probability
+- [ ] Composite trackers co-checked over all nested components
+- [ ] Per-tracker/per-field confidence declared; weak fields second-checked
+- [ ] Watchdog never hard-failed during the round
+- [ ] Ban ledger respected; active bans avoided or relearned away
+- [ ] Proof 1+ trackers declare `trigger_cues`; a sample request fires `apply`
+- [ ] Proof 2+ trackers have a PASS `application_log` with same-kind sweep
+- [ ] `master-any-tool check` PASS
+- [ ] Network ran on one real task, verifier on the real artifact
+- [ ] Episode/failures/banned paths recorded in the canonical note
+- [ ] Project layout: subsystem branches + shared branch, work items inside branches
+- [ ] All bridges two-way with read conditions and flowing standards
+- [ ] Orphan notes = 0, broken links = 0, one-way bridges = 0
+- [ ] Link density measured, compared with the previous round, real numbers reported
+
+Missing one item means not learned yet. Do not present output built by
+guessing.
+
+## Self-update
+
+Canonical repo: https://github.com/Neito112/master-any-tool. Every
+time an agent reads this skill, before using it, it checks whether
+the repo has a newer version than the local copy (compare commit /
+modification time of `SKILL.md`, `README.md`, `src/main.rs`). If the
+repo is newer, the agent updates its local skill from the repo and
+re-reads the new version before acting; it never uses a stale local
+copy when the repo is ahead. Offline, it uses the local copy and
+states that the repo could not be checked. After editing the skill
+locally, push to the canonical repo together with README updates
+explaining the added features; a repo update whose README does not
+explain the new feature is not done.
+
+## Version history
+
+- v0.3.0 — `init`, `check`, `co-check`, `record-fail`, `reverify`,
+  `plan`; evidence images and proof levels gate BLOCK.
+- v0.4.0 — composite trackers, per-field confidence, `ban`, `bans`,
+  `watchdog`, durable ban ledger.
+- v0.5.0 — `route`: scout/standard/deep model routing, 55/25/20
+  budget, packet caps.
+- v0.6.0 — re-application after learning: `trigger_cues`,
+  `application_log`, `apply`, `record-application`.
+- Layout standard — hierarchical, cross-linked project knowledge:
+  subsystem branches, shared-knowledge branch, two-way bridges,
+  orphan/broken/one-way counts at zero, measured link density.
 
 ## License
 
 MIT
-
-## Build
-
-```bash
-cargo build --release
-./target/release/master-any-tool check --network tests/be-mat/network.json
-```
-
-Written in Rust. Python is only used where an ecosystem forces it, as a
-thin bridge; the reasoning and verification core stays Rust.
