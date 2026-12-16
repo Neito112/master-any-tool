@@ -219,11 +219,15 @@ cargo build --release
 
 `SKILL.md` is the agent skill. Install it where your agent loads
 skills (for example `~/.muse/skills/master-any-tool/SKILL.md` or your
-runtime's custom-skills directory). It activates by default whenever
-the user asks the agent to learn, research, or work in a domain
-without a proven tracker network yet. The CLI is a single Rust binary
-(Cargo, clap, serde); Python appears only as a thin bridge where an
-ecosystem forces it, with the reasoning/verification core in Rust.
+runtime's custom-skills directory), keeping the whole folder together
+so the agent can build the Rust CLI and self-update from the repo.
+It activates by default whenever the user asks the agent to learn,
+research, or work in a domain without a proven tracker network yet.
+On activation the agent sets itself up for the target software (see
+"Self-setup" above) — the human only supplies the goal and the
+decisions listed there. The CLI is a single Rust binary (Cargo,
+clap, serde); Python appears only as a thin bridge where an ecosystem
+forces it, with the reasoning/verification core in Rust.
 
 ## Usage
 
@@ -307,19 +311,36 @@ master-any-tool plan --network ./my-network/network.json \
 Missing one item means not learned yet. Do not present output built by
 guessing.
 
-## Self-update
+## Self-update — agent checks for the newest version itself
 
-Canonical repo: https://github.com/Neito112/master-any-tool. Every
-time an agent reads this skill, before using it, it checks whether
-the repo has a newer version than the local copy (compare commit /
-modification time of `SKILL.md`, `README.md`, `src/main.rs`). If the
-repo is newer, the agent updates its local skill from the repo and
-re-reads the new version before acting; it never uses a stale local
-copy when the repo is ahead. Offline, it uses the local copy and
-states that the repo could not be checked. After editing the skill
-locally, push to the canonical repo together with README updates
-explaining the added features; a repo update whose README does not
-explain the new feature is not done.
+Canonical repo: https://github.com/Neito112/master-any-tool
+
+This is an instruction the skill gives every agent that reads it, not
+a background daemon: each time an agent loads this skill, before
+using it, the agent itself checks whether the canonical repo is
+newer than its local copy and updates before acting.
+
+```bash
+# If the local copy is a git checkout:
+git -C <skill-dir> fetch origin
+git -C <skill-dir> rev-list --count HEAD..origin/main   # >0 means update
+git -C <skill-dir> pull --ff-only
+cargo build --release --manifest-path <skill-dir>/Cargo.toml
+
+# If the local copy is not a git checkout, clone fresh beside it,
+# compare SKILL.md/README.md/src/main.rs, then replace the local copy:
+git clone https://github.com/Neito112/master-any-tool.git /tmp/master-any-tool-latest
+```
+
+Rules: compare commit first, file modification time only as a
+fallback; never use a stale local copy when the repo is ahead;
+re-read `SKILL.md` after updating, before acting; offline or fetch
+fails, use the local copy and state plainly that the repo could not
+be checked; local edits are never silently overwritten — if the
+local copy has unpushed changes, reconcile first. After editing the
+skill locally, push to the canonical repo together with README
+updates explaining the added features; a repo update whose README
+does not explain the new feature is not done.
 
 ## Version history
 
