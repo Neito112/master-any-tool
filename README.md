@@ -24,6 +24,26 @@ Teaching sources (books, docs, standards, approved real work)
   -> proven paths are cached as episodes and re-applied to new requests
 ```
 
+## Self-setup for any agent using real software (2026-12-16)
+
+Master Any Tool is not training for one specific system. It is a
+general skill: when installed/activated, the agent **sets itself up**
+for the target software/domain without hand-holding — checks the
+environment, software version and permissions; classifies the software
+(API-first, web, GUI desktop, game/vision, mobile, robot/IoT); picks
+the fastest trustworthy raw-state path (API/DOM/log/file/telemetry/
+vision sensor, OCR only offline for tool generation); builds
+pre-built tools with lease/deadline, sudden cancel and instant
+replacement; wires verifiers on the real artifact; closes a dataset
+of samples, hard cases, hard negatives and fresh-source held-out;
+runs shadow/replay before live action; enforces foreground, file-lock,
+undo/rollback, resource and watchdog safety gates; records everything
+in a per-branch memory; and proves setup with one first real task
+end-to-end. The user only decides what only they can decide: goals,
+scope, permissions, money, deleting data, publishing, or taking the
+foreground. Any single game/system mentioned in the skill is only an
+example of the raw-state lesson, never the center of the skill.
+
 ## Core mechanisms
 
 - **Tracker = knowledge + real evidence.** Each tracker carries real
@@ -58,6 +78,20 @@ Teaching sources (books, docs, standards, approved real work)
   3ds Max, code, browsers, games, spreadsheets — changing tools only
   changes the action executor and its verifier, not the reasoning
   network.
+- **Reflex loop (real-time mode).** For environments that change
+  faster than agent reasoning (games, live GUI, camera/robot), heavy
+  reasoning moves offline into tool generation; at runtime a
+  high-frequency sensor (YOLO/detector) only scans and returns raw
+  state — it never reasons or decides. Trackers read fresh state
+  (TTL-bound; stale/missing = unknown = zero action) and pick
+  pre-built tools with lease/deadline, sudden cancel and instant
+  replacement when state changes. Verifiers use only new frames.
+  OCR stays offline for labeling/tool generation, never in the live
+  decision path; numbers needed live become sensor digit classes.
+  The sensor dataset closes via real video/failure frames,
+  semi-automatic labeling, hard-negative mining, shadow mode,
+  failure-driven active learning, and fresh-source held-out gates
+  before any class earns action rights.
 
 ## Apply learned knowledge to every new request
 
