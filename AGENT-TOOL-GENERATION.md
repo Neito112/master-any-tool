@@ -308,3 +308,33 @@ master-any-tool makes agents learn by building tools.
 Sense raw state. Act with small specialist nodes. Verify with fresh state. Cancel and replace fast. Prove with held-out cases. Keep the graph, delete the clutter.
 
 That is the lightweight Cortex idea: less brain, more reflex.
+
+## Purpose, plan, axis — before generating any tool
+
+- **Purpose is the verification criterion.** State what the tool must achieve in measurable terms before building; the verifier checks purpose, not activity.
+- **Read the feature content first, compose the plan, then build.** Never code from chat context alone; read the standard notes/spec for the exact software, then write the node plan.
+- **Axis from the software itself.** For 3D/CAD/game tools, derive handedness, up, forward, and rotation sign from that exact software/object. No shared axis convention; copying signs between systems reverses rotation.
+- **Registered artifact or it is not a tool.** Keep artifact + SHA-256, entrypoint, input/output schema, verifier artifact + hash, conditions, sealed held-out evidence. Run only registered name+hash; validate output; verifier on fresh state.
+- **100% Rust operating layer.** Tool generation, execution, and checking are Rust; Python only at a proven forced library boundary, thin, never the product path. No hand-written one-off product code: learn the rule, generate the reusable Rust tool, then call it.
+- **Storage discipline:** measure before/after heavy work, clean own temp/cache/target, archive products with hash + location, free the work machine.
+
+## Causal routing tool per knowledge node
+
+- Knowledge atoms link without quota: every real same-field relation, typed
+  (causal/gate/applies/replaces/evidence/blocks-error/contrasts/related),
+  with the reason sentence and a routing weight.
+- Each node is its own routing tool: intent in, ranked neighbors out
+  (relation, direction, reason, cost), unlimited degree by default.
+- Route before reading: inverted-index candidate search, milestone ranking,
+  bidirectional Dijkstra loading edges per opened node. Never load the whole
+  graph or the whole knowledge block into context to find one path.
+- Benchmark routing on >10,000 nodes against the old full-scan algorithm on
+  the same fixture; report wall-clock and token savings separately.
+
+## Enforcement closure 2026-12-18 night
+Generated tools run only through signed registry manifests; sensor state has
+TTL and stale means zero action; graph/swarm cancel-replace with fallback and
+verifier; entitlement/catalog/tool-pack signatures use pinned keys and fail
+closed; identity proof binds five role keys; held-out is sealed before work
+and checked in a sandbox; audit is hash-chained. Causal per-node routing and
+unlimited typed links remain the knowledge layer.

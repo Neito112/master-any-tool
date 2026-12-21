@@ -39,3 +39,9 @@ Core idea:
 Use master-any-tool when you want an agent to learn a real tool quickly, accurately, and repeatably, without building a full operating brain like Cortex.
 
 Agent documentation: [AGENT-TOOL-GENERATION.md](AGENT-TOOL-GENERATION.md)
+
+## Cập nhật 21/12/2026
+
+- Tách bạch đầu việc: master-any-tool là bản rút gọn một điểm mạnh của Cortex (sinh tool + kiểm chứng tracker), không trộn với Cortex đầy đủ, Cortex Thinking hay 49 chuyên gia.
+- Chuẩn Cortex hoàn chỉnh đã khóa 20/12/2026: nguyên tử hai mặt khái niệm+tool, sensor tươi+TTL unknown=0 action, held-out trước khi tin tool, móc nối thật kèm lý do/chiều, ba vai không tự làm tự duyệt, ba điểm chặn cưỡng chế.
+- Tracker v0.5: co-check đồng loạt, record-fail học lại, reverify theo proof level, ban ledger, watchdog, phân chia model scout/standard/deep.
