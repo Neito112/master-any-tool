@@ -1,6 +1,5 @@
-# Thiết kế chuẩn — master-any-tool
-
-- Học là sinh tool: hiểu biết chưa thành tool kiểm chứng được là chưa học xong.
-- Tool nhỏ, một việc, nối thành chuỗi; sensor trả trạng thái gốc tươi, cũ/thiếu/lạ thì dừng.
-- Kiểm bằng trạng thái mới, held-out mẫu thật/ca khó trước khi tin.
-- Ba vai tách biệt, không tự làm tự duyệt.
+# Design
+Learn software/process -> generate small reusable tool.
+Sensor: raw state + TTL, no inference. Stale/unknown = zero action.
+Tool lease: deadline, instant cancel/replace.
+Verifier: only fresh state. Held-out cases must pass before tool trusted.
